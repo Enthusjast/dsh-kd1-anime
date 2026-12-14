@@ -1,22 +1,23 @@
 """Explicit local rendering diagnostic, never run during plugin activation."""
 
-import json
 import sys
 from importlib.metadata import version
 
-from .__main__ import SCHEMA_DIR, process, validator
+from .__main__ import process, validator
 
 
 def main(output):
-    schema = validator("request")
-    model = "calculus.secant" if output == "png" else "mechanics.pendulum"
-    fields = json.loads((SCHEMA_DIR / "request.json").read_text())["definitions"][model]["properties"]
-    parameters = {key: field["default"] for key, field in fields.items()}
-    if output == "mp4":
-        parameters["duration"] = 0.2
-    request = dict(protocolVersion=1, requestId="diagnostic", operation="visualize",
-                   model=model, modelVersion=1, parameters=parameters, output=output)
-    schema(request)
+    scene = {
+        "duration": 0.2,
+        "elements": [
+            {"type": "text", "x": 6, "y": 4, "label": "中文、负号与公式：−α² + β²"},
+            {"type": "point", "x": "2 + 40*t", "y": 2, "color": "gold"},
+        ],
+        "readings": [{"name": "position", "expr": "2 + 40*t", "label": "位置"}],
+    }
+    request = dict(protocolVersion=2, requestId="diagnostic", operation="visualize",
+                   topic="本地绘制检查", scene=scene, parameters={}, output=output)
+    validator("request")(request)
     result = process(request)
     if result["status"] != "ok":
         sys.exit(result["message"])

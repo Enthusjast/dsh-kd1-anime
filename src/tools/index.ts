@@ -10,7 +10,7 @@ import type { RenderQueue } from './queue.js'
 import { inputs, resultSchema, type Foreground } from './schema.js'
 
 const descriptions = {
-  visualize: '新建数理实验，返回图、参数、假设及观测量。支持割线与导数、理想单摆和二维线性变换。',
+  visualize: '按学习者自选主题绘制图解或动画。将内容编排为 scene 图元、文字及可选读数，topic 仅作标题。无需题型编号。先参考 kd1-learning 技能。',
   compare: '从指定基准修订派生对照图，保留原版，列出改动、固定条件和数值差异。优先只改一个因素。',
   probe: '读取指定修订在给定位置的量、单位、方法或不可用原因，返回局部静图，不修改修订。',
 }
@@ -28,7 +28,7 @@ export function registerTools(ctx: Context, config: Config, queue: RenderQueue):
   async function dispatch(operation: Operation, args: Args, exec: ToolExecution) {
     exec.signal.throwIfAborted()
     const { agent } = exec
-    if (!agent) throw new ToolContextUnavailableError('数理实验需要本地 dsh 会话。')
+    if (!agent) throw new ToolContextUnavailableError('学习图解需要本地 dsh 会话。')
     // defineTool's implicit root is open, even when every nested object is closed.
     for (const key of Object.keys(args)) {
       if (!Object.hasOwn(inputs[operation], key)) throw new ToolArgsError([`kd1_${operation} 不接受参数 ${key}`])
@@ -40,7 +40,7 @@ export function registerTools(ctx: Context, config: Config, queue: RenderQueue):
       const jobs = ctx.get('jobs')
       if (!jobs) throw new ToolContextUnavailableError('当前宿主没有后台任务服务，请使用前台模式。')
       const jobId = jobs.start({
-        kind: 'kd1', label: `数理实验 · kd1_${operation}`, owner: agent.id,
+        kind: 'kd1', label: `学习图解 · kd1_${operation}`, owner: agent.id,
         toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
         run: () => renderJob(queue, render),
       })
@@ -50,7 +50,7 @@ export function registerTools(ctx: Context, config: Config, queue: RenderQueue):
       const result = await render(signal)
       const delivery = await deliver(ctx, agent, signal, result, exec.parent !== undefined)
         .catch(error => reportFailure(error, signal))
-      // The experiment protocol checks the model-specific fields; dsh validates
+      // The worker protocol checks the scene and requested readings; dsh validates
       // the complete canonical JSON against resultSchema before projection.
       return { ...result, kind: 'foreground', ...delivery } as Foreground
     })

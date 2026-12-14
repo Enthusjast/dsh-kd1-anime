@@ -3,18 +3,19 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { Failure, invalid, models } from '../contracts.js'
+import { Failure, invalid } from '../contracts.js'
 import type { Args, Config, Operation, Parameters, Result } from '../contracts.js'
 import { request, response, type Request } from '../protocol.js'
 import { directory, hasCode } from '../results/media.js'
 import { run, workspace } from '../runtime/index.js'
 import { commitRevision, keys, lookup, publish, revision } from './store.js'
 
-function merge(defaults: Parameters, partial: unknown) {
-  if (!partial || typeof partial !== 'object' || Array.isArray(partial)) invalid('请提供模型参数对象。')
-  const parameters = { ...defaults }
-  for (const [name, value] of Object.entries(partial)) {
-    if (!Object.hasOwn(defaults, name)) invalid('该模型没有参数 ' + name)
+function merge(base: Parameters, changes: unknown) {
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes)) invalid('请提供参数变更对象。')
+  const parameters = { ...base }
+  for (const [name, value] of Object.entries(changes)) {
+    if (!Object.hasOwn(base, name)) invalid('原场景没有参数 ' + name + '，请新建图解。')
+    if (typeof base[name] !== typeof value) invalid('修改参数时不能改变类型：' + name)
     parameters[name] = value
   }
   return parameters
@@ -36,17 +37,18 @@ export async function execute(ctx: Context, agent: Agent, signal: AbortSignal, c
     const dir = join(root, experimentId)
     let parent: Request | undefined
     if (!first) parent = await revision(dir, selected)
-    const model = first ? args.model : parent!.model
-    if (typeof model !== 'string' || !Object.hasOwn(models, model)) invalid('支持的模型：' + Object.keys(models).join('、'))
     const base = parent?.parameters
-    const parameters = merge(base ?? models[model]!.defaults,
-      comparing ? args.changes : first && args.parameters !== undefined ? args.parameters : {})
     const input = request({
-      protocolVersion: 1, modelVersion: 1, requestId: randomUUID(), model, operation, parameters,
+      protocolVersion: 2, requestId: randomUUID(), operation,
+      topic: parent?.topic ?? args.topic, scene: parent?.scene ?? args.scene,
+      parameters: comparing ? merge(base!, args.changes) : base ?? (args.parameters === undefined ? {} : args.parameters),
       ...(comparing && { base }),
-      ...(operation === 'probe' && { probe: { axis: args.axis, at: args.at, quantities: args.quantities } }),
+      ...(operation === 'probe' && { probe: {
+        axis: args.axis, at: args.at, ...(args.quantities !== undefined && { quantities: args.quantities }),
+      } }),
       output: args.output === undefined ? 'png' : args.output,
     })
+    const { parameters } = input
     const key = await keys(input, config.python)
     const artifacts = await directory(join(root, 'artifacts'), true)
     let product = await lookup(artifacts, key.view, input)
@@ -79,7 +81,8 @@ export async function execute(ctx: Context, agent: Agent, signal: AbortSignal, c
       }
     }
     return {
-      experimentId, revision: number, model, parameters, view, output: input.output, path, bytes, sha256, media, cached,
+      experimentId, revision: number, topic: input.topic, parameters, view, output: input.output, path, bytes, sha256, media, cached,
+      time: input.probe?.axis === 't' ? input.probe.at : input.scene.time ?? 0,
       observations: result.observations, assumptions: result.assumptions,
       ...(input.probe && { probe: input.probe }),
       ...(comparing && { baseRevision: selected, changes, fixed,

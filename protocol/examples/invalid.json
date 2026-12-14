@@ -1,198 +1,75 @@
 [
   {
-    "protocolVersion": 2,
-    "requestId": "request-demo-03",
-    "operation": "probe",
-    "model": "calculus.secant",
-    "modelVersion": 1,
-    "parameters": {
-      "function": "square",
-      "x0": 1,
-      "h": -0.1
-    },
-    "probe": {
-      "axis": "h",
-      "at": 0,
-      "quantities": [
-        "secantSlope",
-        "derivative"
-      ]
-    },
-    "output": "png"
+    "protocolVersion": 1
   },
   {
-    "protocolVersion": 1,
-    "requestId": "request-demo-03",
-    "operation": "probe",
-    "model": "calculus.secant",
-    "modelVersion": 1,
-    "parameters": {
-      "function": "square",
-      "x0": 1,
-      "h": -0.1
-    },
-    "probe": {
-      "axis": "h",
-      "at": 0,
-      "quantities": [
-        "secantSlope",
-        "derivative"
-      ]
-    },
-    "output": "png",
-    "script": "print(0)"
+    "topic": " "
   },
   {
-    "protocolVersion": 1,
-    "requestId": "request-demo-03",
-    "operation": "probe",
-    "model": "calculus.secant",
-    "modelVersion": 1,
-    "parameters": {
-      "x0": 1,
-      "h": 0
-    },
-    "probe": {
-      "axis": "h",
-      "at": 0,
-      "quantities": [
-        "secantSlope",
-        "derivative"
-      ]
-    },
-    "output": "png"
+    "model": "custom"
   },
   {
-    "protocolVersion": 1,
-    "requestId": "request-demo-03",
-    "operation": "probe",
-    "model": "calculus.secant",
-    "modelVersion": 1,
-    "parameters": {
-      "function": "square",
-      "x0": 1,
-      "h": -0.1
-    },
-    "probe": {
-      "axis": "h",
-      "at": 0,
-      "quantities": [
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative",
-        "derivative"
-      ]
-    },
-    "output": "png"
+    "scene": {
+      "elements": []
+    }
   },
   {
-    "protocolVersion": 1,
-    "requestId": "request-demo-03",
-    "operation": "probe",
-    "model": "calculus.secant",
-    "modelVersion": 1,
-    "parameters": {
-      "function": "square",
-      "x0": 1,
-      "h": -0.1
-    },
     "probe": {
-      "axis": "h",
-      "at": 0,
+      "axis": "t",
+      "at": 2,
       "quantities": [
-        "secantSlope",
-        "derivative"
+        "total",
+        "total",
+        "total",
+        "total",
+        "total",
+        "total"
       ]
-    },
+    }
+  },
+  {
+    "parameters": {
+      "file_path": [
+        "test"
+      ]
+    }
+  },
+  {
+    "parameters": {
+      "../tmp": 1
+    }
+  },
+  {
     "output": "../bad.png"
   },
   {
-    "protocolVersion": 1,
-    "requestId": "../bad",
-    "operation": "probe",
-    "model": "calculus.secant",
-    "modelVersion": 1,
-    "parameters": {
-      "function": "square",
-      "x0": 1,
-      "h": -0.1
-    },
-    "probe": {
-      "axis": "h",
-      "at": 0,
-      "quantities": [
-        "secantSlope",
-        "derivative"
-      ]
-    },
-    "output": "png"
+    "requestId": "../bad"
   },
   {
-    "protocolVersion": 1,
-    "requestId": "request-demo-03",
-    "operation": "probe",
-    "model": "calculus.secant",
-    "modelVersion": 1,
-    "parameters": {
-      "function": "square",
-      "x0": 1,
-      "h": null
-    },
-    "probe": {
-      "axis": "h",
-      "at": 0,
-      "quantities": [
-        "secantSlope",
-        "derivative"
+    "scene": {
+      "elements": [
+        {
+          "type": "arrow",
+          "x": 1,
+          "y": 2
+        }
       ]
-    },
-    "output": "png"
-  },
-  {
-    "protocolVersion": 1,
-    "requestId": "request-demo-03",
-    "operation": "probe",
-    "model": "calculus.secant",
-    "modelVersion": 1,
-    "parameters": {
-      "function": "square",
-      "x0": 1,
-      "h": -0.1
-    },
-    "probe": {
-      "axis": "h",
-      "at": 0,
-      "quantities": [
-        "secantSlope",
-        "derivative"
-      ]
-    },
-    "output": "png",
-    "base": {
-      "function": "square",
-      "x0": 1,
-      "h": -0.1
     }
+  },
+  {
+    "scene": {
+      "elements": [
+        {
+          "type": "text",
+          "label": "hi",
+          "x": 2,
+          "y": 3,
+          "script": "pass"
+        }
+      ]
+    }
+  },
+  {
+    "base": {}
   }
 ]

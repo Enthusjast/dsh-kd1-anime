@@ -3,7 +3,13 @@ import { readFileSync } from 'node:fs'
 export type Operation = 'visualize' | 'compare' | 'probe'
 export type Args = Record<string, unknown>
 export type Parameters = Record<string, string | number>
-export type Probe = { axis: string; at: number; quantities: string[] }
+export type Probe = { axis: string; at: number; quantities?: string[] }
+export type Scene = {
+  elements: Args[]
+  readings?: { name: string; expr: string | number; label?: string; unit?: string }[]
+  duration?: number
+  time?: number
+} & Args
 export type Output = 'png' | 'mp4'
 export type Result = Args & {
   experimentId: string; revision: number; path: string; output: Output; bytes: number; sha256: string
@@ -22,21 +28,7 @@ export function invalid(message: string): never {
 }
 
 function schema(file: string) {
-  return JSON.parse(readFileSync(new URL('../protocol/v1/' + file + '.json', import.meta.url), 'utf8'))
+  return JSON.parse(readFileSync(new URL('../protocol/v2/' + file + '.json', import.meta.url), 'utf8'))
 }
 export const requestSchema = schema('request')
 export const responseSchema = schema('response')
-type Topic = { defaults: Parameters; axes: string[]; quantities: string[] }
-export const models: Record<string, Topic> = Object.fromEntries(
-  requestSchema.allOf[0].oneOf.map(({ properties }: {properties: {
-    model: {const: string}; probe: {properties: {axis: {enum: string[]}; quantities: {items: {enum: string[]}}}}
-  }}) => {
-    const model = properties.model.const
-    const fields: Record<string, {default: string | number}> = requestSchema.definitions[model].properties
-    const probe = properties.probe.properties
-    return [model, {
-      defaults: Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.default])),
-      axes: probe.axis.enum, quantities: probe.quantities.items.enum,
-    }]
-  }),
-)

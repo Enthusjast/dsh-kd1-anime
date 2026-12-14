@@ -1,35 +1,27 @@
-"""Render one trusted experiment. Keep GX diagnostics off the learner's image."""
+"""Render a bounded lesson with native GX layout and frame sampling."""
 
 from fractions import Fraction
 from math import ceil
+from pathlib import Path
 
 import manimgx as m
 from manimgx.cli import diagnostics
 from PIL import Image
 
-from .models import Solution
-from .views import BACKGROUND, graphs, pendulum
+from .lesson import Lesson
+from .views import BACKGROUND, draw
 
 SIZE = (1280, 720)
 FPS = 30
 
 
-def render(model: str, current: Solution, base: Solution | None, probe: dict | None, output: str) -> dict:
-    items = [current] if base is None else [base, current]
+def render(current: Lesson, base: Lesson | None, probe: dict | None, output: str) -> dict:
     video = output == "mp4"
-    if video and model != "mechanics.pendulum":
-        raise ValueError("只有单摆支持视频导出")
-    # GX emits a closing frame. Place it on the final video sample, not one
-    # frame after the requested interval. Sample k always depicts k / FPS s.
-    duration = max(s.parameters["duration"] for s in items) if video else 0
-    count = ceil(duration * FPS) if video else 1
-    run_time = (count - 1) / FPS
-
-    # Inspect the live scene after the geometry updaters, not in the frame sink:
-    # GX may deliver identical frames in a batch after the scene has advanced.
+    # GX emits a closing frame. Sample k always depicts k / FPS seconds.
+    count = ceil(Fraction(str(current.duration)) * FPS) if video else 1
     samples = {0, count // 2, count - 1}
 
-    class Experiment(m.Scene):
+    class Diagram(m.Scene):
         def inspect(self):
             if self.frame not in samples or self.time != self.frame / FPS:
                 return
@@ -40,24 +32,27 @@ def render(model: str, current: Solution, base: Solution | None, probe: dict | N
                 raise RuntimeError(diagnostics.report(layout, 1))
 
         def construct(self):
+            draw(self, current, base, probe, video)
+            # Inspect after mobject updaters, not in the sink: the world may
+            # have advanced by the time GX delivers a batch of identical frames.
+            self.inspect()
             if video:
                 self.add_updater(lambda _: self.inspect())
-            if model == "mechanics.pendulum":
-                pendulum.draw(self, items, probe, run_time)
-            else:
-                graphs.draw(self, model, items, probe)
-            self.inspect()
+                self.wait((count - 1) / FPS)
+                self.inspect()
 
     def save(frame):
-        Image.frombytes("RGBA", SIZE, frame.pixels()).save("result.png")
+        if not video:
+            Image.frombytes("RGBA", SIZE, frame.pixels()).save("result.png")
+        elif frame.index == 0:
+            Path(".encoding").touch()
 
     config = m.config
     before = config.pixel_width, config.pixel_height, config.frame_rate, config.background_color
     try:
         config.pixel_width, config.pixel_height = SIZE
         config.frame_rate, config.background_color = FPS, BACKGROUND
-        scene = Experiment()
-        film = scene.render("result.mp4") if video else scene.render(frames=save)
+        film = Diagram().render("result.mp4" if video else None, frames=save)
         if samples:
             raise RuntimeError("布局检查未覆盖指定帧")
     finally:

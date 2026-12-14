@@ -1,7 +1,7 @@
 {
   "name": "dsh-kd1-anime",
-  "version": "0.1.0",
-  "description": "Local ManimGX learning experiments for DeepSeek Harness",
+  "version": "0.2.0",
+  "description": "Turn learner-chosen topics into local ManimGX diagrams and animations in DeepSeek Harness",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -15,7 +15,7 @@
     "dist",
     "cordis.patch.yml",
     "skills",
-    "protocol/v1",
+    "protocol/v2",
     "python/pyproject.toml",
     "python/uv.lock",
     "python/src/**/*.py"

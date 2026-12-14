@@ -9,7 +9,12 @@ import { bounded, digest, directory, hasCode, verify } from '../results/media.js
 
 export type CacheKeys = { computation: string; view: string }
 
-// Parameter order comes from the v1 registry, never the caller's object enumeration order.
+// Object key order carries no meaning. Array order does: later elements are drawn on top.
+function canonical(_key: string, value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  return Object.fromEntries(Object.keys(value).sort().map(k => [k, (value as Record<string, unknown>)[k]]))
+}
+
 export async function keys(input: Request, python: string) {
   const interpreter = await stat(python).catch(error => {
     if (hasCode(error, 'ENOENT', 'EACCES')) throw new Failure('python_unavailable', '找不到专用解释器，请运行 kd1-env setup 或配置 python。')
@@ -28,8 +33,8 @@ export async function keys(input: Request, python: string) {
     }
   }))
   const identity = [version, lock, python, interpreter.dev, interpreter.ino, interpreter.mtimeMs, libraries]
-  const computation = digest(JSON.stringify([identity, input.model, input.modelVersion, input.parameters, input.probe]))
-  const view = digest(JSON.stringify([computation, input.operation, input.base, input.output, 'zh-CN', '1280x720', 30]))
+  const computation = digest(JSON.stringify([identity, input.protocolVersion, input.scene, input.parameters, input.probe], canonical))
+  const view = digest(JSON.stringify([computation, input.topic, input.operation, input.base, input.output, 'zh-CN', '1280x720', 30], canonical))
   return { computation, view }
 }
 
@@ -43,6 +48,9 @@ export async function revision(dir: string, number: number) {
     const record = await json(join(folder, 'revision.json')) as { input: Request; checksum: string }
     if (!record || digest(JSON.stringify(record.input) ?? '') !== record.checksum) {
       throw new Failure('invalid_revision', '实验记录不完整或已损坏。')
+    }
+    if (record.input?.protocolVersion !== 2) {
+      throw new Failure('incompatible_revision', '此修订来自不同版本的协议。原文件仍保留，请按原题重新建立场景。')
     }
     const input = request(record.input)
     if (input.operation === 'probe') throw new Failure('invalid_revision', '不允许从探查结果派生修订。')

@@ -14,7 +14,7 @@ PACKAGE = Path(__file__).resolve().parent
 SCHEMA_DIR = PACKAGE / "protocol"
 # Editable uv checkout; the non-editable wheel includes a private schema copy.
 if not SCHEMA_DIR.is_dir():
-    SCHEMA_DIR = PACKAGE.parents[2] / "protocol" / "v1"
+    SCHEMA_DIR = PACKAGE.parents[2] / "protocol" / "v2"
 
 
 def validator(name):
@@ -67,35 +67,26 @@ def check_media(path, meta):
 
 
 def process(request):
-    from .models import solve
+    from .lesson import solve
 
-    model = request["model"]
+    topic = request["topic"]
+    scene = request["scene"]
     probe = request.get("probe")
     try:
-        sample = probe
-        if model == "mechanics.pendulum" and "base" in request:
-            # Only compare instantaneous quantities within both observation windows.
-            at = min(request["parameters"]["duration"], request["base"]["duration"])
-            sample = {"axis": "time", "at": at}
-        current = solve(model, request["parameters"], sample)
-        base = solve(model, request["base"], sample) if "base" in request else None
+        current = solve(topic, scene, request["parameters"], probe)
+        base = solve(topic, scene, request["base"]) if "base" in request else None
     except ValueError as error:
         return dict(status="error", code="invalid_arguments", message=str(error)[:512])
-    except ArithmeticError:
-        return dict(status="error", code="accuracy_failed", message="数值误差超限，尝试缩小步长或减小初速度。")
 
     from .export import render
 
     observations = {o["name"]: o for o in current.observations}
     result = dict(
         status="ok",
-        observations=[observations[k] for k in probe["quantities"]] if probe else current.observations,
+        observations=[observations[k] for k in probe["quantities"]]
+        if probe and "quantities" in probe else current.observations,
         assumptions=current.assumptions,
     )
-    if model == "mechanics.pendulum":
-        result["assumptions"].append(
-            f"瞬时量取物理时间 t = {current.data['at']} s；周期和最大漂移使用各自完整观测区间。"
-        )
     if base:
         result["baseObservations"] = base.observations
         result["differences"] = [
@@ -105,7 +96,7 @@ def process(request):
             and old["unit"] == new["unit"]
         ]
     output = request["output"]
-    metadata = render(model, current, base, probe, output)
+    metadata = render(current, base, probe, output)
     result["artifacts"] = [check_media(Path(f"result.{output}"), metadata)]
     return result
 
@@ -116,7 +107,7 @@ def main():
         try:
             request = parse(sys.stdin.buffer.read(65537))
         except (ValueError, RecursionError, fastjsonschema.JsonSchemaException):
-            print("invalid_request: 请求不符合 kd1 协议 v1", file=sys.stderr)
+            print("invalid_request: 请求不符合 kd1 协议 v2", file=sys.stderr)
             return 2
         try:
             response = process(request)
@@ -127,7 +118,7 @@ def main():
             print(str(exc)[:500], file=sys.stderr)
             response = dict(status="error", code="render_failed",
                             message="绘制或媒体校验失败。请运行 kd1-env doctor 检查环境。")
-        response.update(protocolVersion=1, requestId=request["requestId"])
+        response.update(protocolVersion=2, requestId=request["requestId"])
         validator("response")(response)
         channel.write(json.dumps(response, ensure_ascii=False, allow_nan=False).encode("utf-8"))
     return 0

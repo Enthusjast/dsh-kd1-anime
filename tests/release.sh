@@ -6,6 +6,12 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d "$HOME/.kd1-release.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 pnpm pack --pack-destination "$work"
+tar -tzf "$work"/*.tgz > "$work/contents"
+grep -qx 'package/protocol/v2/request.json' "$work/contents"
+if grep -Eq '^package/(protocol/v1/|python/src/kd1_learning/models/|python/\.venv/)' "$work/contents"; then
+  echo '发布包包含旧协议、专题适配或虚拟环境。' >&2
+  exit 1
+fi
 cp tests/profile-driver.mjs "$work/"
 export UV_PYTHON_INSTALL_DIR="$(uv python dir)" UV_CACHE_DIR="$(uv cache dir)"
 export HOME="$work/home" DSH_HOME="$work/dsh"

@@ -1,20 +1,45 @@
 {
-  "protocolVersion": 1,
-  "requestId": "request-demo-03",
+  "protocolVersion": 2,
+  "requestId": "probe-01",
   "operation": "probe",
-  "model": "calculus.secant",
-  "modelVersion": 1,
+  "topic": "分配一笔预算",
   "parameters": {
-    "function": "square",
-    "x0": 1,
-    "h": -0.1
+    "budget": 120,
+    "people": 3
+  },
+  "scene": {
+    "subtitle": "总额不变时，每人能分到多少？",
+    "elements": [
+      {
+        "type": "box",
+        "x": 6,
+        "y": 3,
+        "width": 7,
+        "height": 2,
+        "label": "{budget} 元 ÷ {people} 人"
+      }
+    ],
+    "readings": [
+      {
+        "name": "share",
+        "expr": "budget / people",
+        "unit": "元/人",
+        "label": "人均预算"
+      },
+      {
+        "name": "total",
+        "expr": "budget",
+        "unit": "元",
+        "label": "总额"
+      }
+    ]
   },
   "probe": {
-    "axis": "h",
+    "axis": "people",
     "at": 0,
     "quantities": [
-      "secantSlope",
-      "derivative"
+      "share",
+      "total"
     ]
   },
   "output": "png"

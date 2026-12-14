@@ -1,31 +1,33 @@
 # dsh-kd1-anime
 
-在 DeepSeek Harness 里用中文提问、画图、改一个条件，再读出某一点的值。对话由 dsh 管理，计算和 ManimGX 渲染在本机完成。插件不请求模型，也不需要额外的模型密钥。
+在 DeepSeek Harness 里直接说想学什么。可以给出一段课文、一道题、一个流程，或自己遇到的困惑。**不用选课程、找模型编号，也不用写代码。**
 
-| 学习问题 | 模型 | 可观察的内容 |
-| --- | --- | --- |
-| 两点重合时，为什么不能直接算割线斜率？ | `calculus.secant` | 平方函数与绝对值函数的增量、差商、单侧导数、切线 |
-| 摆球重一倍，周期会变吗？ | `mechanics.pendulum` | 同时钟角度曲线、同向过零、非线性与小角近似、机械能 |
-| 变换后反向的向量还是特征向量吗？ | `linear.map2d` | 实矩阵与列向量、行列式、特征值与方向 |
+> 用图解释什么是倒叙。就拿我昨天错过末班车、走路回家的经历举例。
+>
+> 换成我忘记带伞，淋湿了衣服。两种顺序并排看。
 
-默认输出中文 PNG；仅单摆可选 30 fps 的 MP4。没有实时拖拽、任意表达式求值或自由 Python 执行。用户仅需要解释时，无需调用插件。
+> 用动画演示数据包从电脑传到服务器，传输需要两秒。停在第 1 秒时，数据包在哪？如果延迟变成四秒呢？
+
+dsh 负责理解材料、组织讲解和设计画面。插件用一套通用的 ManimGX 绘图能力把它画出来：文字、方框、点、线、箭头、圆和参数曲线可以组合、随时间变化或分步出现。数值读数完全可选。**没有按学科或题型注册的求解器。** 图解能演示给定的关系，不能替代查证、数学证明或经过验证的专业模拟。
 
 ## 安装预构建包
 
-目标为 Linux / WSL2 x64、**dsh 0.3.0-rc.2** 的 Web 标准预设。Node 版本须满足 `^24.22.3 || >=26.13.1`。准备 pnpm 11.28.5、uv 和可用的 dsh 文件沙箱。首次准备 Python 时需要下载 wheel；启动插件不会安装软件。
+目标为 Linux / WSL2 x64、dsh **0.3.0-rc.2** 的 Web 标准预设。准备符合 `^24.22.3 || >=26.13.1` 的 Node.js、pnpm 11.28.5、uv 和可用的 dsh 文件沙箱。安装插件本身不会运行 Python。显式准备环境时需要下载依赖，日常绘图在本地完成，不需要额外模型密钥。
 
 ```sh
 dsh --version
-dsh plugin --profile web add ./dsh-kd1-anime-0.1.0.tgz
+dsh plugin --profile web add ./dsh-kd1-anime-0.2.0.tgz
 KD1="${DSH_HOME:-$HOME/.dsh}/profiles/web/node_modules/dsh-kd1-anime"
 node "$KD1/dist/env.js" setup
 node "$KD1/dist/env.js" doctor
 dsh web
 ```
 
-`setup` 依据随包的 `uv.lock` 在 `~/.local/share/dsh-kd1-anime/0.1.0` 建立专用环境，含工作进程、GX 和字体。`doctor` 在临时目录检查 Python、导入、中文公式静帧和实际短片编码。无需 TeX、ManimCE、Slurm 或外部 FFmpeg 命令。若 dsh 使用其他 home，请把 `KD1` 指向实际安装路径。pnpm 可能提示缺少 peer；插件运行时由 dsh 解析宿主包，不要在 profile 里再装一套宿主。
+`setup` 按随包的 `uv.lock` 在 `~/.local/share/dsh-kd1-anime/0.2.0` 安装工作进程、ManimGX 和字体。`doctor` 检查解释器、依赖、中文符号、静图和视频编码。无需 TeX、ManimCE、集群或外部 FFmpeg 命令。dsh 运行时会提供宿主 peer，不要在 profile 里再装一套宿主。
 
-已有专用环境时，可跳过 `setup`。环境须安装匹配的 `kd1-learning` 及其锁定依赖，可运行 `node "$KD1/dist/env.js" doctor /绝对路径/bin/python`。在相应 profile 的 `cordis.patch.yml` 中加入以下条目，替换示例路径，重启 dsh：
+**从 0.1.0 升级**：安装新包后重新 `setup`。若手动配置过解释器，请改用新环境。0.2.0 的协议 v2 保存用户主题和完整场景，旧版的参数记录没有场景，不能直接派生。旧图、视频和记录仍在原目录；可让 dsh 依据原问题重新画图。不要把旧的 `model` 参数传给新接口。
+
+已有专用 Python 环境时，可跳过 `setup`。环境须安装匹配的 `kd1-learning` 工作进程及其锁定依赖。先运行 `node "$KD1/dist/env.js" doctor /绝对路径/bin/python`。在对应 profile 的 `cordis.patch.yml` 加入以下条目，替换路径后重启：
 
 ```yaml
 - id: kd1-learning
@@ -36,25 +38,25 @@ dsh web
 
 不要把解释器装在 `/tmp`：bwrap 可能向进程提供空的 `/tmp`。只读会话或没有可用文件沙箱时，先处理工作区授权或宿主配置，插件不会自行放宽权限。
 
-## 开始实验
+## 使用与追问
 
-在本地可写工作区选标准模式，输入「用 kd1-learning 画出 $f(x)=x^2$ 在 $x_0=1$、$h=1$ 时的割线，告诉我看哪里」。再问「靠近到 0.1」「从左边呢」「那就取零」。模型能否看图由宿主的能力声明和附件策略决定；没有图片输入时，按结构化读数讲解。
+在本地可写工作区选标准模式，说「用 kd1-learning 帮我画出……」。只要求解释时可以不出图。默认输出 PNG；需要演示变化时可指定 MP4，1280×720、30 fps，最长 10 秒。更长的学习内容可拆成多次讲解。
 
-- `kd1_visualize` 新建实验，返回 `experimentId` 和 `revision`。
-- `kd1_compare` 以 `baseRevision` 为父版本，`changes` 填新值，其余继承。`differences` 是新值减基准值，只列两边都有数值且单位一致的量。
-- `kd1_probe` 用 `revision`、`axis`、`at`、`quantities` 只读探查。单摆的 `time` 是物理秒，不是帧号。
+- `kd1_visualize`：由 dsh 将内容编排为 `topic` 和 `scene`，可选 `parameters`。工具不把标题发给另一个模型。返回 `experimentId`、`revision`、文件路径和实际读数。
+- `kd1_compare`：从 `baseRevision` 派生，`changes` 只填要修改的既有数字或短文本参数。两幅图共用布局与时间轴。改图解结构或换主题时新建场景。
+- `kd1_probe`：只读指定 `revision`。`axis` 可选时间 `t` 或该场景的数值参数名，`at` 为目标值。`quantities` 可选；没有读数的图也能查看特定时刻。
 
-重启后在同一工作区引用实验 ID 和版本号。`kd1-experiments/` 下的 `exp_…/版本号/revision.json` 保存参数与读数，`artifacts/` 存放图片、视频和复用索引。分享时请保留需要的媒体文件，或让 dsh 使用 `present` 交付。
+重启后在同一工作区按实验 ID 和版本号继续。图和短片位于 `kd1-experiments/artifacts/`，修订记录在 `kd1-experiments/exp_…/版本号/revision.json`。是否能向模型附图取决于宿主能力和策略。学习材料可能出现在本地记录、附件和宿主对话中，注意隐私。
 
 ## 卸载与清理
 
 ```sh
-# 可选：先停止渲染，仅清除指定工作区的复用索引
+# 可选：停止渲染后只清除指定工作区的复用索引
 node "$KD1/dist/env.js" clear-cache /绝对路径/工作区
 dsh plugin --profile web remove dsh-kd1-anime
 ```
 
-卸载不删除实验、媒体或已准备的 Python 环境。手动移除旧环境前确认没有任务或其他 profile 在用。不要把整个 `artifacts/` 当临时目录清空，多份修订可能引用同一张图。
+卸载不删除修订、媒体或 Python 环境。旧环境无人使用时可单独移除。不要把 `artifacts/` 当临时目录清空，多份修订可能引用同一张图。
 
 ## 从源码构建
 
@@ -70,6 +72,6 @@ pnpm test:release
 pnpm pack
 ```
 
-`test:release` 要求 PATH 中的 dsh 为上述精确版本，在临时 HOME 实际安装、启动两次 Web 标准预设、卸载并检查作品摘要。`pnpm pack` 构建本地 tarball，不发布。开发者可用 `pnpm setup:python` 和 `pnpm doctor` 准备默认环境；`uv sync` 建立的 `python/.venv` 是另一套测试环境。
+`test:release` 需要 PATH 里有指定版本的 dsh，在临时 HOME 实际安装、启动两次 Web 标准预设、卸载并检查作品摘要。`pnpm pack` 仅创建本地 tarball。`pnpm setup:python` 准备默认环境，`pnpm doctor` 运行自检，`python/.venv` 是独立的开发环境。
 
-源码仓库另含 `examples/learning.md` 和 `docs/compatibility.md`，分别记录对话、复核步骤、兼容范围和安全边界。项目许可见 `LICENSE`。
+[场景参数与示例](skills/kd1-learning/references/scene.md) · 源码仓库另含 `examples/learning.md` 和 `docs/compatibility.md`。许可见 `LICENSE`。

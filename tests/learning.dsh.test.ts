@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, symlink, watch, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -62,70 +62,94 @@ function obs(r: Record<string, any>, name: string) {
 it('keeps immutable versions across follow-ups, concurrent branches and plugin reload', async () => {
   const { invoke, ctx, agent, fiber, dir, root, loop } = await setup()
   expect((await ctx.skills.get('kd1-learning'))?.content).toContain('kd1_probe')
-  const model = 'calculus.secant'
-  const start = performance.now()
-  const first = await invoke('visualize', { model })
-  const rendered = performance.now()
+  const lesson = {
+    topic: '音频采样与文件大小', parameters: { rate: 48, seconds: 2, channels: 1 },
+    scene: {
+      elements: [{ type: 'text', x: 6, y: 4, label: '{rate} kHz × {seconds} s' },
+        { type: 'box', x: 6, y: 2, width: 'rate / 10', height: 1, label: '{channels} 声道' }],
+      readings: [{ name: 'samples', expr: 'rate * 1000 * seconds * channels', unit: '个' },
+        { name: 'interval', expr: '1 / rate', unit: 'ms' }],
+    },
+  }
+  const first = await invoke('visualize', lesson)
   const { experimentId } = first
   expect(first.path).toMatch(new RegExp('^' + root + '/artifacts/[a-f0-9]{64}\\.png$'))
-  expect(obs(first, 'secantSlope').value).toBe(3)
+  expect(obs(first, 'samples').value).toBe(96000)
   expect(first.visualReview).toContain('未进行视觉复核')
-  const repeat = await invoke('visualize', { model, parameters: { h: 1, x0: 1 } })
-  console.info('native PNG ms: first/cache', Math.round(rendered - start), Math.round(performance.now() - rendered))
+  const repeat = await invoke('visualize', { ...lesson, parameters: { channels: 1, seconds: 2, rate: 48 } })
   expect(repeat).toMatchObject({ path: first.path, cached: true })
-  const right = await invoke('compare', { experimentId, baseRevision: 1, changes: { h: 0.1 } })
-  expect(obs(right, 'secantSlope').value).toBe(2.1)
-  const left = await invoke('compare', { experimentId, baseRevision: 2, changes: { h: -0.1 } })
-  expect(obs(left, 'secantSlope').value).toBe(1.9)
-  expect(left.fixed).toEqual({ x0: 1, function: 'square' })
-  const zero = await invoke('probe', { experimentId, revision: 3, axis: 'h', at: 0, quantities: ['secantSlope', 'derivative'] })
-  expect(zero.observations).toMatchObject([{ status: 'undefined' }, { value: 2 }])
-  expect(zero.parameters.h).toBe(-0.1)
+  const stereo = await invoke('compare', { experimentId, baseRevision: 1, changes: { channels: 2 } })
+  expect(obs(stereo, 'samples').value).toBe(192000)
+  const slower = await invoke('compare', { experimentId, baseRevision: 2, changes: { rate: 24 } })
+  expect(obs(slower, 'samples').value).toBe(96000)
+  expect(slower.fixed).toEqual({ seconds: 2, channels: 2 })
+  const zero = await invoke('probe', { experimentId, revision: 3, axis: 'rate', at: 0, quantities: ['interval', 'samples'] })
+  expect(zero.observations).toMatchObject([{ status: 'undefined' }, { value: 0 }])
+  expect(zero.parameters.rate).toBe(24)
   await fiber.dispose()
   expect(ctx.tools.get('kd1_visualize')).toBeUndefined()
   expect(await ctx.skills.get('kd1-learning')).toBeUndefined()
   await ctx.plugin(plugin, settings)
-  const [moved, cusp] = await Promise.all([{ x0: 2 }, { function: 'abs', x0: 0 }].map(changes =>
+  const [longer, shorter] = await Promise.all([{ seconds: 3 }, { seconds: 1 }].map(changes =>
     execute(ctx, agent, AbortSignal.timeout(30000), settings, 'compare', { experimentId, baseRevision: 1, changes })))
-  expect([moved.revision, cusp.revision].sort()).toEqual([4, 5])
-  expect(obs(moved, 'derivative').value).toBe(4)
-  expect(obs(cusp, 'derivative').status).toBe('undefined')
+  expect([longer.revision, shorter.revision].sort()).toEqual([4, 5])
+  expect(obs(longer, 'samples').value).toBe(144000)
+  expect(obs(shorter, 'samples').value).toBe(48000)
   const vision = await loop.create(randomUUID(), { provider: 'local', model: 'vision' }, { cwd: dir })
-  const attached = await invoke('visualize', { model }, vision)
+  const attached = await invoke('visualize', lesson, vision)
   expect(attached.image).toMatchObject({ mediaType: 'image/png', width: 1280, height: 720 })
   await writeFile(first.path, 'broken')
-  expect(await invoke('visualize', { model })).toMatchObject({ cached: false, sha256: first.sha256 })
+  expect(await invoke('visualize', lesson)).toMatchObject({ cached: false, sha256: first.sha256 })
   await rm(first.path)
-  expect(await invoke('visualize', { model })).toMatchObject({ cached: false })
+  expect(await invoke('visualize', lesson)).toMatchObject({ cached: false })
   await rm(first.path)
   const target = join(dir, 'private')
   await writeFile(target, 'untouched')
   await symlink(target, first.path)
-  await expect(invoke('visualize', { model })).rejects.toThrow(/unsafe_path|链接/)
+  await expect(invoke('visualize', lesson)).rejects.toThrow(/unsafe_path|链接/)
   expect(await readFile(target, 'utf8')).toBe('untouched')
 })
 
-it('compares mass, length, amplitude and physical time; cancelling a movie retains the base', async () => {
+it('animates a user-authored narrative, kills during encoding and probes the intact base', async () => {
   const { invoke, ctx, agent, root } = await setup()
-  const model = 'mechanics.pendulum'
-  const first = await invoke('visualize', { model })
+  const lesson = {
+    topic: '英语句子中的主谓宾', parameters: { subject: 'They' },
+    scene: {
+      duration: 10,
+      elements: [
+        { type: 'box', x: 2, y: 4, width: 3, height: 1, label: '{subject}' },
+        { type: 'box', x: 6, y: 4, width: 3, height: 1, color: 'gold', label: 'read' },
+        { type: 'box', x: 10, y: 4, width: 3, height: 1, label: 'books' },
+        { type: 'point', x: '2 + 0.8*t', y: 3, color: 'red' },
+        { type: 'text', x: 6, y: 1, label: '谁读？读什么？', start: 1 },
+      ],
+    },
+  }
+  const first = await invoke('visualize', lesson)
+  expect(first.observations).toEqual([])
   const { experimentId } = first
   const compare = (changes: object) => invoke('compare', { experimentId, baseRevision: 1, changes })
-  const heavy = await compare({ mass: 2 })
-  expect(obs(heavy, 'angle')).toEqual(obs(first, 'angle'))
-  const longer = await compare({ length: 4 })
-  expect(obs(longer, 'period').value).toBeCloseTo(2 * obs(first, 'period').value, 6)
-  const large = await compare({ angleDeg: 60 })
-  expect(obs(large, 'period').value).toBeGreaterThan(obs(large, 'smallAnglePeriod').value)
-  const bg = await invoke('compare', { experimentId, baseRevision: 1, changes: { length: 4 }, output: 'mp4', background: true })
+  const changed = await compare({ subject: 'We' })
+  expect(changed.changes.subject).toEqual({ from: 'They', to: 'We' })
+  await expect(compare({ unrelated: 1 })).rejects.toThrow(/unrelated/)
+  await expect(compare({ subject: 0 })).rejects.toThrow(/类型/)
+  const attempts = join(root, 'attempts')
+  const events = watch(attempts, { recursive: true, signal: AbortSignal.timeout(30000) })
+  const encoding = (async () => {
+    for await (const event of events) if (event.filename?.endsWith('/.encoding')) return
+    throw new Error('No frame reached the encoder')
+  })()
+  const bg = await invoke('compare', { experimentId, baseRevision: 1, changes: { subject: 'You' }, output: 'mp4', background: true })
+  await encoding
   expect(ctx.jobs.kill(bg.jobId, agent.id)).toBe('requested')
   expect((await ctx.jobs.wait(bg.jobId, 5000, agent.id)).status).toBe('killed')
-  expect(await readdir(join(root, 'attempts'))).toEqual([])
-  expect((await readdir(join(root, experimentId))).sort()).toEqual(['1', '2', '3', '4'])
-  const probe = await invoke('probe', { experimentId, revision: large.revision, axis: 'time', at: 1.25, quantities: ['angle','angularVelocity','energyChange'] })
-  expect(probe.observations.map((o: { unit: string }) => o.unit)).toEqual(['rad', 'rad/s', 'J'])
-  const video = await invoke('visualize', { model, parameters: { duration: 0.2 }, output: 'mp4' })
+  expect(await readdir(attempts)).toEqual([])
+  expect((await readdir(join(root, experimentId))).sort()).toEqual(['1', '2'])
+  const probe = await invoke('probe', { experimentId, revision: 1, axis: 't', at: 1.25 })
+  expect(probe).toMatchObject({ time: 1.25, parameters: { subject: 'They' }, observations: [] })
+  const video = await invoke('visualize', { ...lesson, scene: { duration: .2, elements: [
+    { type: 'text', x: '3 + t * 30', y: 3, label: '{subject}' },
+  ] }, output: 'mp4' })
   expect(video.media).toMatchObject({ duration: 0.2, fps: 30 })
   expect(video.path).toMatch(/\.mp4$/)
-  await expect(compare({ length: -1 })).rejects.toThrow(/length/)
 })

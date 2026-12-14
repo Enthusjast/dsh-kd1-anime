@@ -1,9 +1,9 @@
 import { Ajv } from 'ajv'
-import { Failure, invalid, models, requestSchema, responseSchema } from './contracts.js'
-import type { Operation, Output, Parameters, Probe } from './contracts.js'
+import { Failure, invalid, requestSchema, responseSchema } from './contracts.js'
+import type { Operation, Output, Parameters, Probe, Scene } from './contracts.js'
 
 export type Request = {
-  protocolVersion: 1; modelVersion: 1; requestId: string; operation: Operation; model: string
+  protocolVersion: 2; requestId: string; operation: Operation; topic: string; scene: Scene
   parameters: Parameters; base?: Parameters; probe?: Probe; output: Output
 }
 export type Media = {
@@ -24,7 +24,7 @@ export function request(input: unknown): Request {
   if (!validInput(input)) {
     const errors = validInput.errors ?? []
     const detail = errors.find(e => e.keyword === 'minimum' || e.keyword === 'maximum' || e.keyword === 'additionalProperties') ?? errors[0]
-    invalid('模型、参数或探查范围不合法：' + (detail?.instancePath ?? '') + ' ' + (detail?.message ?? ''))
+    invalid('主题、场景或参数不合法：' + (detail?.instancePath ?? '') + ' ' + (detail?.message ?? ''))
   }
   return input
 }
@@ -40,7 +40,7 @@ export function response(raw: string, input: Request): Response {
   try { body = JSON.parse(raw) } catch { throw bad }
   if (!validOutput(body) || body.requestId !== input.requestId) throw bad
   if (body.status === 'error') throw new Failure(body.code, body.message)
-  const names = models[input.model]!.quantities
+  const names = input.scene.readings?.map(r => r.name) ?? []
   const media = body.artifacts[0]
   if (!sameNames(body.observations, input.probe?.quantities ?? names) ||
       Boolean(body.baseObservations) !== Boolean(input.base) ||

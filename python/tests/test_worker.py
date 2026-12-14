@@ -1,16 +1,44 @@
-from kd1_learning.__main__ import process
+import json
+
+import pytest
+
+from kd1_learning.__main__ import parse, process, validator
 
 
-def test_window_change_compares_instantaneous_values_at_the_same_physical_time(tmp_path, monkeypatch):
+def request(topic, scene, **fields):
+    data = {"protocolVersion": 2, "requestId": "test-worker", "operation": "visualize",
+            "output": "png", "topic": topic, "parameters": {}, "scene": scene, **fields}
+    return parse(json.dumps(data, ensure_ascii=False).encode())
+
+
+def test_text_only_lesson_needs_no_numeric_parameters(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    base = dict(mass=1, length=1, gravity=9.81, angleDeg=5, omega=0, step=.002, duration=6)
-    response = process(dict(model="mechanics.pendulum", base=base, output="png",
-                            parameters={**base, "duration": .3335}))
-    assert response["status"] == "ok"
-    differences = {d["name"]: d["value"] for d in response["differences"]}
-    for key in ("angle", "angularVelocity", "energy", "energyChange", "smallAngle"):
-        assert differences[key] == 0
-    assert "period" not in differences
-    assert "0.3335 s" in response["assumptions"][-1]
-    for name, status in [("baseObservations", "approximate"), ("observations", "insufficient_samples")]:
-        assert next(o for o in response[name] if o["name"] == "period")["status"] == status
+    scene = {"elements": [
+        {"type": "text", "x": 3, "y": 3, "label": "起因"},
+        {"type": "arrow", "x": 4, "y": 3, "x2": 8, "y2": 3},
+        {"type": "text", "x": 9, "y": 3, "label": "结果"},
+    ]}
+    result = process(request("阅读理解：寻找因果关系", scene))
+    validator("response")(dict(result, protocolVersion=2, requestId="test-worker"))
+    assert result["observations"] == []
+    assert result["artifacts"][0]["layout"] == "passed"
+
+
+def test_compare_only_differences_defined_in_both_conditions(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    scene = {"time": 1.25, "elements": [{"type": "point", "x": "t * speed", "y": 2}],
+             "readings": [{"name": "distance", "expr": "speed*t", "unit": "km"},
+                          {"name": "pace", "expr": "60/speed", "unit": "min/km"}]}
+    result = process(request("配速与距离", scene, operation="compare", base={"speed": 0}, parameters={"speed": 4}))
+    assert result["observations"][1]["value"] == 15
+    assert result["baseObservations"][1]["status"] == "undefined"
+    assert result["differences"] == [{"name": "distance", "unit": "km", "value": 5}]
+
+
+@pytest.mark.parametrize("expr", ["unknown+1", "open(0)", "().__class__", "u+t", "2**(3**(4**5)) + globals()"])
+def test_rejects_unavailable_expressions_before_rendering(tmp_path, monkeypatch, expr):
+    monkeypatch.chdir(tmp_path)
+    scene = {"elements": [{"type": "point", "x": expr, "y": 0}]}
+    result = process(request("自己设计的函数", scene))
+    assert result["code"] == "invalid_arguments"
+    assert not list(tmp_path.iterdir())

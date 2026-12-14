@@ -5,7 +5,7 @@
       "type": "object",
       "properties": {
         "protocolVersion": {
-          "const": 1
+          "const": 2
         },
         "requestId": {
           "type": "string",
@@ -30,7 +30,6 @@
                   },
                   "status": {
                     "enum": [
-                      "exact",
                       "approximate"
                     ]
                   },
@@ -58,7 +57,8 @@
                   "status",
                   "value",
                   "unit",
-                  "method"
+                  "method",
+                  "error"
                 ],
                 "additionalProperties": false
               },
@@ -72,9 +72,7 @@
                   },
                   "status": {
                     "enum": [
-                      "undefined",
-                      "insufficient_samples",
-                      "out_of_domain"
+                      "undefined"
                     ]
                   },
                   "reason": {
@@ -92,8 +90,8 @@
               }
             ]
           },
-          "maxItems": 24,
-          "minItems": 1
+          "maxItems": 5,
+          "minItems": 0
         },
         "assumptions": {
           "type": "array",
@@ -103,7 +101,7 @@
             "maxLength": 500
           },
           "maxItems": 16,
-          "minItems": 1
+          "minItems": 0
         },
         "baseObservations": {
           "type": "array",
@@ -119,7 +117,6 @@
                   },
                   "status": {
                     "enum": [
-                      "exact",
                       "approximate"
                     ]
                   },
@@ -147,7 +144,8 @@
                   "status",
                   "value",
                   "unit",
-                  "method"
+                  "method",
+                  "error"
                 ],
                 "additionalProperties": false
               },
@@ -161,9 +159,7 @@
                   },
                   "status": {
                     "enum": [
-                      "undefined",
-                      "insufficient_samples",
-                      "out_of_domain"
+                      "undefined"
                     ]
                   },
                   "reason": {
@@ -181,8 +177,8 @@
               }
             ]
           },
-          "maxItems": 24,
-          "minItems": 1
+          "maxItems": 5,
+          "minItems": 0
         },
         "differences": {
           "type": "array",
@@ -282,7 +278,7 @@
       "type": "object",
       "properties": {
         "protocolVersion": {
-          "const": 1
+          "const": 2
         },
         "requestId": {
           "type": "string",

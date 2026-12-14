@@ -1,7 +1,7 @@
 [project]
 name = "kd1-learning"
-version = "0.1.0"
-description = "Local numerical experiments and ManimGX scenes for dsh"
+version = "0.2.0"
+description = "Declarative learning diagrams and animations for dsh"
 requires-python = ">=3.13,<3.15"
 dependencies = [
   "manimgx==0.1.1",
@@ -22,7 +22,7 @@ build-backend = "hatchling.build"
 packages = ["src/kd1_learning"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"../protocol/v1" = "kd1_learning/protocol"
+"../protocol/v2" = "kd1_learning/protocol"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -13,12 +13,16 @@ it('separates adjacent increments and rebuilt venv dependencies without keying o
   await mkdir(join(dir, 'bin'))
   await symlink(process.execPath, python)
   const input: Request = {
-    requestId: 'one', model: 'calculus.secant', protocolVersion: 1, modelVersion: 1, operation: 'visualize',
-    parameters: { function: 'square', x0: 1, h: 1 }, output: 'png',
+    requestId: 'one', topic: '移动与坐标', protocolVersion: 2, operation: 'visualize',
+    scene: { elements: [{ type: 'point', x: 'pos', y: 2 }] },
+    parameters: { pos: 1 }, output: 'png',
   }
   const baseline = await keys(input, python)
   expect(await keys({ ...input, requestId: 'two' }, python)).toEqual(baseline)
-  const next = { ...input.parameters, h: 1 + Number.EPSILON }
+  expect((await keys({ ...input, topic: '同一幅图，另一个标题' }, python)).view).not.toBe(baseline.view)
+  const scene = { ...input.scene, subtitle: '横坐标' }
+  expect((await keys({ ...input, scene }, python)).view).not.toBe(baseline.view)
+  const next = { pos: 1 + Number.EPSILON }
   expect((await keys({ ...input, parameters: next }, python)).view).not.toBe(baseline.view)
   await mkdir(join(dir, 'lib/python3.13/site-packages'), { recursive: true })
   expect((await keys(input, python)).view).not.toBe(baseline.view)

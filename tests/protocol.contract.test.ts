@@ -8,6 +8,7 @@ import { verify } from '../src/results/media.js'
 
 const example = JSON.parse(readFileSync('protocol/examples/probe.json', 'utf8'))
 const invalid = JSON.parse(readFileSync('protocol/examples/invalid.json', 'utf8'))
+  .map((patch: object) => ({ ...example, ...patch }))
 const python = resolve('python/.venv/bin/python')
 
 it('rejects malformed requests on both sides, including non-finite and oversized input', () => {
@@ -33,12 +34,12 @@ it('renders a real probe in isolation, then rejects tampered responses and files
     })
     expect(p.status, p.stderr).toBe(0)
     const result = response(p.stdout, input)
-    expect(result.observations).toMatchObject([{ status: 'undefined' }, { status: 'exact', value: 2 }])
+    expect(result.observations).toMatchObject([{ name: 'share', status: 'undefined' }, { name: 'total', status: 'approximate', value: 120 }])
     const [media] = result.artifacts
     const path = join(dir, media.path)
     await verify(path, media)
     for (const change of [
-      { requestId: 'different' }, { protocolVersion: 2 }, { script: 'untrusted' }, { observations: [] },
+      { requestId: 'different' }, { protocolVersion: 1 }, { script: 'untrusted' }, { observations: [] },
       { observations: [{ ...result.observations[0], value: 0 }, result.observations[1]] },
       { artifacts: [{ ...media, path: '../result.png' }] }, { artifacts: [{ ...media, bytes: 0 }] },
     ]) expect(() => response(JSON.stringify({ ...result, ...change }), input)).toThrow()

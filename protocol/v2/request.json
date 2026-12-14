@@ -1,0 +1,518 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
+      "not": {
+        "enum": [
+          "prototype",
+          "constructor"
+        ]
+      }
+    },
+    "expression": {
+      "oneOf": [
+        {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[^\\x00-\\x1f\\x7f]*\\S[^\\x00-\\x1f\\x7f]*$"
+        }
+      ]
+    },
+    "parameters": {
+      "type": "object",
+      "maxProperties": 16,
+      "propertyNames": {
+        "$ref": "#/definitions/identifier"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*\\S[^\\x00-\\x1f\\x7f]*$"
+          }
+        ]
+      }
+    },
+    "element": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "point",
+            "text",
+            "line",
+            "arrow",
+            "circle",
+            "box",
+            "curve"
+          ]
+        },
+        "x": {
+          "$ref": "#/definitions/expression"
+        },
+        "y": {
+          "$ref": "#/definitions/expression"
+        },
+        "x2": {
+          "$ref": "#/definitions/expression"
+        },
+        "y2": {
+          "$ref": "#/definitions/expression"
+        },
+        "radius": {
+          "$ref": "#/definitions/expression"
+        },
+        "width": {
+          "$ref": "#/definitions/expression"
+        },
+        "height": {
+          "$ref": "#/definitions/expression"
+        },
+        "from": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "to": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\x00-\\x1f\\x7f]*\\S[^\\x00-\\x1f\\x7f]*$"
+        },
+        "color": {
+          "type": "string",
+          "enum": [
+            "teal",
+            "gold",
+            "blue",
+            "purple",
+            "white",
+            "muted",
+            "red"
+          ]
+        },
+        "start": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "end": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "dashed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "x",
+        "y"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "point"
+              }
+            }
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "x2": false,
+              "y2": false,
+              "width": false,
+              "height": false,
+              "radius": false,
+              "from": false,
+              "to": false,
+              "dashed": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "text"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "label"
+            ],
+            "properties": {
+              "x2": false,
+              "y2": false,
+              "width": false,
+              "height": false,
+              "radius": false,
+              "from": false,
+              "to": false,
+              "dashed": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "line"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "x2",
+              "y2"
+            ],
+            "properties": {
+              "width": false,
+              "height": false,
+              "radius": false,
+              "from": false,
+              "to": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "arrow"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "x2",
+              "y2"
+            ],
+            "properties": {
+              "width": false,
+              "height": false,
+              "radius": false,
+              "from": false,
+              "to": false,
+              "dashed": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "circle"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "radius"
+            ],
+            "properties": {
+              "x2": false,
+              "y2": false,
+              "width": false,
+              "height": false,
+              "from": false,
+              "to": false,
+              "dashed": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "box"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "width",
+              "height"
+            ],
+            "properties": {
+              "x2": false,
+              "y2": false,
+              "radius": false,
+              "from": false,
+              "to": false,
+              "dashed": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "curve"
+              }
+            }
+          },
+          "then": {
+            "required": [],
+            "properties": {
+              "x2": false,
+              "y2": false,
+              "width": false,
+              "height": false,
+              "radius": false
+            }
+          }
+        }
+      ]
+    },
+    "scene": {
+      "type": "object",
+      "properties": {
+        "subtitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[^\\x00-\\x1f\\x7f]*\\S[^\\x00-\\x1f\\x7f]*$"
+        },
+        "duration": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 10
+        },
+        "time": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "axes": {
+          "type": "boolean"
+        },
+        "xMin": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "xMax": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "yMin": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "yMax": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "xLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[^\\x00-\\x1f\\x7f]*\\S[^\\x00-\\x1f\\x7f]*$"
+        },
+        "yLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[^\\x00-\\x1f\\x7f]*\\S[^\\x00-\\x1f\\x7f]*$"
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/element"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "readings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "$ref": "#/definitions/identifier"
+              },
+              "expr": {
+                "$ref": "#/definitions/expression"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*\\S[^\\x00-\\x1f\\x7f]*$"
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*\\S[^\\x00-\\x1f\\x7f]*$"
+              }
+            },
+            "required": [
+              "name",
+              "expr"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 5
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*\\S[^\\x00-\\x1f\\x7f]*$"
+          },
+          "minItems": 0,
+          "maxItems": 6
+        }
+      },
+      "required": [
+        "elements"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "type": "object",
+  "properties": {
+    "protocolVersion": {
+      "const": 2
+    },
+    "requestId": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+    },
+    "operation": {
+      "enum": [
+        "visualize",
+        "compare",
+        "probe"
+      ]
+    },
+    "topic": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*\\S[^\\x00-\\x1f\\x7f]*$"
+    },
+    "scene": {
+      "$ref": "#/definitions/scene"
+    },
+    "parameters": {
+      "$ref": "#/definitions/parameters"
+    },
+    "base": {
+      "$ref": "#/definitions/parameters"
+    },
+    "probe": {
+      "type": "object",
+      "properties": {
+        "axis": {
+          "$ref": "#/definitions/identifier"
+        },
+        "at": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "quantities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/identifier"
+          },
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "axis",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "enum": [
+        "png",
+        "mp4"
+      ]
+    }
+  },
+  "required": [
+    "protocolVersion",
+    "requestId",
+    "operation",
+    "topic",
+    "scene",
+    "parameters",
+    "output"
+  ],
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "properties": {
+        "operation": {
+          "const": "visualize"
+        },
+        "probe": false,
+        "base": false
+      }
+    },
+    {
+      "required": [
+        "base"
+      ],
+      "properties": {
+        "operation": {
+          "const": "compare"
+        },
+        "probe": false
+      }
+    },
+    {
+      "required": [
+        "probe"
+      ],
+      "properties": {
+        "operation": {
+          "const": "probe"
+        },
+        "base": false,
+        "output": {
+          "const": "png"
+        }
+      }
+    }
+  ]
+}

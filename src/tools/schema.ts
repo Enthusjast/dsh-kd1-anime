@@ -1,61 +1,78 @@
 import type { InferValue, ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
-import { models, requestSchema, responseSchema, type Operation } from '../contracts.js'
+import { requestSchema, responseSchema, type Operation } from '../contracts.js'
 
-// The host DSL has no numeric bounds. Advertise them here; protocol validation
-// checks the effective (inherited + changed) parameters for the selected model.
-const fields: ParameterSchemaSpec = {}
-for (const [model, { defaults }] of Object.entries(models)) {
-  for (const [key, value] of Object.entries(defaults)) {
-    const spec = requestSchema.definitions[model].properties[key]
-    const range = spec.minimum === undefined ? '' : `，范围 ${spec.minimum} 至 ${spec.maximum}`
-    const description = `${model}，初始默认值 ${value}${range}`
-    fields[key] = typeof value === 'string'
-      ? { type: 'string', description, enum: spec.enum }
-      : { type: 'number', description, ...(spec.enum && { enum: spec.enum }) }
-  }
-}
-const modelNames = Object.keys(models)
-const topics = Object.values(models)
-const axes = [...new Set(topics.flatMap(topic => topic.axes))]
-const quantities = [...new Set(topics.flatMap(topic => topic.quantities))]
+const text = { type: 'string', required: true } as const
+const numeric = { type: 'number' } as const
+const string = { type: 'string' } as const
+const expression = { oneOf: [numeric, string] } as const
+const coordinate = { ...expression, required: true } as const
+const shapes = requestSchema.definitions.element.properties
+const element = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    type: { ...text, enum: shapes.type.enum, description: '中心 x,y；线和箭头另需 x2,y2；圆需 radius；框需 width,height；文字需 label。' },
+    x: coordinate, y: coordinate, x2: expression, y2: expression,
+    width: expression, height: expression, radius: expression,
+    from: { ...numeric, description: '曲线的自变量 u 起点，默认 0。' },
+    to: { ...numeric, description: '曲线的自变量 u 终点，默认 1。' },
+    label: { ...string, description: '纯文本，支持 {参数名} 占位。' },
+    color: { ...string, enum: shapes.color.enum },
+    start: numeric, end: numeric, dashed: { type: 'boolean' },
+  },
+} as const
+const scene = {
+  type: 'object', required: true, additionalProperties: false,
+  description: '按顺序绘制 1–32 个图元。默认 x 从 0 到 12，y 从 0 到 6，左下为原点。坐标可用数字或参数算式，t 为秒，曲线另用 u。',
+  properties: {
+    elements: { type: 'array', required: true, items: element }, subtitle: string,
+    duration: { ...numeric, description: '播放时长 0.1–10 秒，默认 3。' },
+    time: { ...numeric, description: '静图和读数的时刻，默认 0。' },
+    axes: { type: 'boolean' }, xMin: numeric, xMax: numeric, yMin: numeric, yMax: numeric,
+    xLabel: string, yLabel: string, assumptions: { type: 'array', items: string },
+    readings: {
+      type: 'array', description: '按需给出最多 5 个数值读数。不需要计算的图解可省略。',
+      items: { type: 'object', additionalProperties: false, properties: { name: text, expr: coordinate, unit: string, label: string } },
+    },
+  },
+} as const
 const experimentId = { type: 'string', required: true, description: '使用上一次成功结果的实验 ID。' } as const
 const revision = { type: 'integer', required: true, description: '指定要读取的已保存修订号。' } as const
 const graph = { type: 'string', const: 'graph' } as const
 const options = {
-  output: { type: 'string', enum: ['png', 'mp4'], description: '默认 png；只有理想单摆可按需导出 mp4。' },
+  output: { type: 'string', enum: ['png', 'mp4'], description: '默认 png；需要连续演变或分步演示时按需导出 mp4。' },
   background: { type: 'boolean', description: '默认前台。后台返回 jobId，通过 job_output 取结果或 job_kill 停止。' },
 } as const
 
 export const inputs = {
   visualize: {
-    model: { type: 'string', required: true, enum: modelNames },
+    topic: { ...text, description: '根据学习者的问题拟定简短标题，不限学科或题型。' },
+    scene,
     parameters: {
-      type: 'object', additionalProperties: false, properties: fields,
-      description: '只填所选模型的参数。单摆按 SI 单位，angleDeg 用度，omega 用 rad/s，duration 和 step 用秒。',
+      type: 'object', additionalProperties: true,
+      description: '自定义参数，键为字母开头的 ASCII 标识符，值为数或短文本。t、u、pi、e 与函数名保留。',
     },
     view: graph, ...options,
   },
   compare: {
     experimentId, baseRevision: revision,
     changes: {
-      type: 'object', required: true, additionalProperties: false, properties: fields,
+      type: 'object', required: true, additionalProperties: true,
       description: '填写变化后的值；省略的参数继承基准修订，不恢复默认值。',
     },
     view: { type: 'string', const: 'side_by_side' }, ...options,
   },
   probe: {
     experimentId, revision,
-    axis: { type: 'string', enum: axes, required: true },
-    at: { type: 'number', required: true, description: '指定轴上的位置；time 是从实验起点算起的物理秒数。' },
+    axis: { ...text, description: 't（时间）或已声明的数值参数名。' },
+    at: { ...numeric, required: true, description: '参数取值或从动画起点算起的秒数。' },
     quantities: {
-      type: 'array', required: true, items: { type: 'string', enum: quantities },
-      description: Object.entries(models).map(([id, topic]) => `${id} (${topic.axes.join('/')}): ${topic.quantities.join(', ')}`).join('；'),
+      type: 'array', items: string,
+      description: '选填场景中声明的读数名称；省略时返回全部，也可只看图。',
     },
     view: graph,
   },
 } as const satisfies Record<Operation, ParameterSchemaSpec>
 
-const text = { type: 'string', required: true } as const
 const integer = { type: 'integer', required: true } as const
 const dimensions = { width: integer, height: integer }
 const image = {
@@ -80,12 +97,12 @@ const observations = {
 const foreground = {
   type: 'object', additionalProperties: true,
   properties: {
-    kind: { ...text, const: 'foreground' }, experimentId: text, revision: integer, model: { ...text, enum: modelNames },
+    kind: { ...text, const: 'foreground' }, experimentId: text, revision: integer, topic: text, time: { ...numeric, required: true },
     parameters: { type: 'object', additionalProperties: true, required: true },
     observations: { ...observations, required: true }, assumptions: { type: 'array', items: { type: 'string' }, required: true },
     view: text, media: { type: 'object', additionalProperties: true, required: true },
     probe: { type: 'object', additionalProperties: false, properties: {
-      axis: text, at: { type: 'number', required: true }, quantities: { type: 'array', required: true, items: { type: 'string' } },
+      axis: text, at: { type: 'number', required: true }, quantities: { type: 'array', items: string },
     } },
     baseRevision: { type: 'integer' }, baseObservations: observations,
     changes: { type: 'object', additionalProperties: true }, fixed: { type: 'object', additionalProperties: true },

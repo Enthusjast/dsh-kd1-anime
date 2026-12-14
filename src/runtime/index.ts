@@ -19,7 +19,7 @@ const responseLimit = 256 * 1024
 const diagnosticLimit = 16 * 1024
 
 function sandboxUnavailable() {
-  return new Failure('sandbox_unavailable', '本机沙箱无法完整执行文件权限策略。请检查 dsh 沙箱配置。')
+  return new Failure('sandbox_unavailable', '本机沙箱无法完整执行文件权限策略。请检查 dsh 沙箱配置，并确认解释器和依赖不在被隔离的 /tmp 下。')
 }
 
 function requireLocal(ctx: Context, agent: Agent) {

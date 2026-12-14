@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { root, version } from '../config.js'
 import { Failure, invalid } from '../contracts.js'
 import { request, response } from '../protocol.js'
@@ -16,7 +16,18 @@ export async function keys(input: Request, python: string) {
     throw error
   })
   const lock = digest(await readFile(join(root, 'python/uv.lock')))
-  const identity = [version, lock, python, interpreter.dev, interpreter.ino, interpreter.mtimeMs]
+  // A venv can be rebuilt in place while its python symlink still points at the same binary.
+  const libraries = await Promise.all(['3.13', '3.14'].map(async minor => {
+    const path = join(dirname(python), '..', 'lib', 'python' + minor, 'site-packages')
+    try {
+      const info = await stat(path)
+      return [minor, info.dev, info.ino, info.mtimeMs]
+    } catch (error) {
+      if (!hasCode(error, 'ENOENT')) throw error
+      return null
+    }
+  }))
+  const identity = [version, lock, python, interpreter.dev, interpreter.ino, interpreter.mtimeMs, libraries]
   const computation = digest(JSON.stringify([identity, input.model, input.modelVersion, input.parameters, input.probe]))
   const view = digest(JSON.stringify([computation, input.operation, input.base, input.output, 'zh-CN', '1280x720', 30]))
   return { computation, view }

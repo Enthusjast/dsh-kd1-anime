@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { config, environment, root } from './config.js'
+import { directory } from './results/media.js'
 
 function invoke(file: string, args: string[], cwd: string) {
   const result = spawnSync(file, args, {
@@ -14,7 +15,7 @@ function invoke(file: string, args: string[], cwd: string) {
   return result.status === 0
 }
 
-const [, , command, interpreter] = process.argv
+const [, , command, target] = process.argv
 if (command === 'setup') {
   if (!invoke('uv', ['sync', '--project', join(root, 'python'), '--frozen', '--no-dev',
     '--no-editable', '--reinstall-package', 'kd1-learning', '--python', '3.13'], root)) {
@@ -22,7 +23,7 @@ if (command === 'setup') {
     process.exitCode = 1
   } else console.log('已安装：' + config().python)
 } else if (command === 'doctor') {
-  const { python } = config({ python: interpreter })
+  const { python } = config({ python: target })
   const cwd = mkdtempSync(join(tmpdir(), 'kd1-doctor-'))
   try {
     const checks = [
@@ -41,7 +42,17 @@ if (command === 'setup') {
     }
     if (spawnSync('ffmpeg', ['-version']).status !== 0) console.log('未安装 FFmpeg CLI，仅扩展媒体功能不可用。')
   } finally { rmSync(cwd, { recursive: true, force: true }) }
+} else if (command === 'clear-cache' && target) {
+  const experiments = await directory(join(realpathSync(target), 'kd1-experiments'))
+  const artifacts = await directory(join(experiments, 'artifacts'))
+  let count = 0
+  for (const entry of readdirSync(artifacts, { withFileTypes: true })) {
+    if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) continue
+    unlinkSync(join(artifacts, entry.name))
+    count++
+  }
+  console.log(`已清除 ${count} 条复用索引。修订和媒体文件已保留。`)
 } else {
-  console.error('kd1-env setup | doctor [绝对路径/python]')
+  console.error('kd1-env setup | doctor [绝对路径/python] | clear-cache 工作区')
   process.exitCode = 2
 }

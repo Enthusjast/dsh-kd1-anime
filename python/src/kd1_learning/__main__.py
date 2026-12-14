@@ -72,8 +72,13 @@ def process(request):
     model = request["model"]
     probe = request.get("probe")
     try:
-        current = solve(model, request["parameters"], probe)
-        base = solve(model, request["base"]) if "base" in request else None
+        sample = probe
+        if model == "mechanics.pendulum" and "base" in request:
+            # Only compare instantaneous quantities within both observation windows.
+            at = min(request["parameters"]["duration"], request["base"]["duration"])
+            sample = {"axis": "time", "at": at}
+        current = solve(model, request["parameters"], sample)
+        base = solve(model, request["base"], sample) if "base" in request else None
     except ValueError as error:
         return dict(status="error", code="invalid_arguments", message=str(error)[:512])
     except ArithmeticError:
@@ -87,6 +92,10 @@ def process(request):
         observations=[observations[k] for k in probe["quantities"]] if probe else current.observations,
         assumptions=current.assumptions,
     )
+    if model == "mechanics.pendulum":
+        result["assumptions"].append(
+            f"瞬时量取物理时间 t = {current.data['at']} s；周期和最大漂移使用各自完整观测区间。"
+        )
     if base:
         result["baseObservations"] = base.observations
         result["differences"] = [

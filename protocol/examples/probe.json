@@ -1,0 +1,21 @@
+{
+  "protocolVersion": 1,
+  "requestId": "request-demo-03",
+  "operation": "probe",
+  "model": "calculus.secant",
+  "modelVersion": 1,
+  "parameters": {
+    "function": "square",
+    "x0": 1,
+    "h": -0.1
+  },
+  "probe": {
+    "axis": "h",
+    "at": 0,
+    "quantities": [
+      "secantSlope",
+      "derivative"
+    ]
+  },
+  "output": "png"
+}

@@ -1,0 +1,198 @@
+[
+  {
+    "protocolVersion": 2,
+    "requestId": "request-demo-03",
+    "operation": "probe",
+    "model": "calculus.secant",
+    "modelVersion": 1,
+    "parameters": {
+      "function": "square",
+      "x0": 1,
+      "h": -0.1
+    },
+    "probe": {
+      "axis": "h",
+      "at": 0,
+      "quantities": [
+        "secantSlope",
+        "derivative"
+      ]
+    },
+    "output": "png"
+  },
+  {
+    "protocolVersion": 1,
+    "requestId": "request-demo-03",
+    "operation": "probe",
+    "model": "calculus.secant",
+    "modelVersion": 1,
+    "parameters": {
+      "function": "square",
+      "x0": 1,
+      "h": -0.1
+    },
+    "probe": {
+      "axis": "h",
+      "at": 0,
+      "quantities": [
+        "secantSlope",
+        "derivative"
+      ]
+    },
+    "output": "png",
+    "script": "print(0)"
+  },
+  {
+    "protocolVersion": 1,
+    "requestId": "request-demo-03",
+    "operation": "probe",
+    "model": "calculus.secant",
+    "modelVersion": 1,
+    "parameters": {
+      "x0": 1,
+      "h": 0
+    },
+    "probe": {
+      "axis": "h",
+      "at": 0,
+      "quantities": [
+        "secantSlope",
+        "derivative"
+      ]
+    },
+    "output": "png"
+  },
+  {
+    "protocolVersion": 1,
+    "requestId": "request-demo-03",
+    "operation": "probe",
+    "model": "calculus.secant",
+    "modelVersion": 1,
+    "parameters": {
+      "function": "square",
+      "x0": 1,
+      "h": -0.1
+    },
+    "probe": {
+      "axis": "h",
+      "at": 0,
+      "quantities": [
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative",
+        "derivative"
+      ]
+    },
+    "output": "png"
+  },
+  {
+    "protocolVersion": 1,
+    "requestId": "request-demo-03",
+    "operation": "probe",
+    "model": "calculus.secant",
+    "modelVersion": 1,
+    "parameters": {
+      "function": "square",
+      "x0": 1,
+      "h": -0.1
+    },
+    "probe": {
+      "axis": "h",
+      "at": 0,
+      "quantities": [
+        "secantSlope",
+        "derivative"
+      ]
+    },
+    "output": "../bad.png"
+  },
+  {
+    "protocolVersion": 1,
+    "requestId": "../bad",
+    "operation": "probe",
+    "model": "calculus.secant",
+    "modelVersion": 1,
+    "parameters": {
+      "function": "square",
+      "x0": 1,
+      "h": -0.1
+    },
+    "probe": {
+      "axis": "h",
+      "at": 0,
+      "quantities": [
+        "secantSlope",
+        "derivative"
+      ]
+    },
+    "output": "png"
+  },
+  {
+    "protocolVersion": 1,
+    "requestId": "request-demo-03",
+    "operation": "probe",
+    "model": "calculus.secant",
+    "modelVersion": 1,
+    "parameters": {
+      "function": "square",
+      "x0": 1,
+      "h": null
+    },
+    "probe": {
+      "axis": "h",
+      "at": 0,
+      "quantities": [
+        "secantSlope",
+        "derivative"
+      ]
+    },
+    "output": "png"
+  },
+  {
+    "protocolVersion": 1,
+    "requestId": "request-demo-03",
+    "operation": "probe",
+    "model": "calculus.secant",
+    "modelVersion": 1,
+    "parameters": {
+      "function": "square",
+      "x0": 1,
+      "h": -0.1
+    },
+    "probe": {
+      "axis": "h",
+      "at": 0,
+      "quantities": [
+        "secantSlope",
+        "derivative"
+      ]
+    },
+    "output": "png",
+    "base": {
+      "function": "square",
+      "x0": 1,
+      "h": -0.1
+    }
+  }
+]

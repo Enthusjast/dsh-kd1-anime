@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
@@ -24,8 +24,24 @@ it('separates adjacent increments and rebuilt venv dependencies without keying o
   expect((await keys({ ...input, scene }, python)).view).not.toBe(baseline.view)
   const next = { pos: 1 + Number.EPSILON }
   expect((await keys({ ...input, parameters: next }, python)).view).not.toBe(baseline.view)
-  await mkdir(join(dir, 'lib/python3.13/site-packages'), { recursive: true })
+  const site = join(dir, 'lib/python3.13/site-packages')
+  await mkdir(join(site, 'dsh_kd1_anime'), { recursive: true })
   expect((await keys(input, python)).view).not.toBe(baseline.view)
+
+  const source = join(dir, 'src')
+  const views = join(source, 'dsh_kd1_anime/views')
+  await mkdir(views, { recursive: true })
+  await writeFile(join(site, '_editable_impl_dsh_kd1_anime.pth'), source)
+  const file = join(views, 'geometry.py')
+  await writeFile(file, 'width = 1')
+  await utimes(file, 100, 100)
+  const initial = await keys(input, python)
+  await writeFile(file, 'width = 2')
+  await utimes(file, 100, 100)
+  const edited = await keys(input, python)
+  expect(edited.view).not.toBe(initial.view)
+  await writeFile(join(views, 'geometry.pyc'), 'ignored')
+  expect(await keys(input, python)).toEqual(edited)
 })
 
 it('rejects workspace-relative interpreters and invalid timeout overrides', () => {

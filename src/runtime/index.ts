@@ -121,7 +121,8 @@ export async function run(
       throw new Failure('permission_denied', '渲染目录必须在当前工作区内，且不能经过符号链接。')
     }
     const python = await ctx.subprocess.resolveExecutable(config.python, undefined, control)
-    const argv = [python, '-I', '-B', '-m', 'dsh_kd1_anime']
+    // -B suppresses writes but still reads old bytecode. Use the fresh attempt as its cache root.
+    const argv = [python, '-I', '-B', '-X', `pycache_prefix=${cwd}`, '-m', 'dsh_kd1_anime']
     if (sandbox) {
       // 只授予本次尝试目录；无需写入基准修订、其他实验或会话的额外授权目录。
       confined = await sandbox.confine(argv, { mode: 'workspace-write', workspaceRoot: cwd, sessionId }, control)

@@ -120,7 +120,7 @@ describe('绘图进程', () => {
     `)
     const input = JSON.stringify({ text: '中文；$(pwd) "$HOME"' })
     expect(JSON.parse(await s.execute(input))).toEqual({
-      argv: ['-I', '-B', '-m', 'dsh_kd1_anime'], input, cwd: s.cwd,
+      argv: ['-I', '-B', '-X', `pycache_prefix=${s.cwd}`, '-m', 'dsh_kd1_anime'], input, cwd: s.cwd,
       home: s.cwd, tmp: s.cwd, inherited: [],
     })
   })

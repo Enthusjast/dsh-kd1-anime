@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $(dsh --version) == '0.3.0-rc.2' ]] || { echo '需要 dsh 0.3.0-rc.2' >&2; exit 1; }
+# dsh mounts an empty /tmp inside bwrap, even if a Python environment lives there.
+work=$(mktemp -d "$HOME/.kd1-release.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+pnpm pack --pack-destination "$work"
+cp tests/profile-driver.mjs "$work/"
+export UV_PYTHON_INSTALL_DIR="$(uv python dir)" UV_CACHE_DIR="$(uv cache dir)"
+export HOME="$work/home" DSH_HOME="$work/dsh"
+mkdir -p "$HOME" "$work/lesson"
+cd "$work/lesson"
+profile="$DSH_HOME/profiles/kd1-smoke"
+dsh --profile kd1-smoke --from-default-profile web --dump-config > "$work/before"
+dsh plugin --profile kd1-smoke add "$work"/*.tgz
+bundle="$profile/node_modules/dsh-kd1-anime"
+[[ ! -e "$bundle/python/.venv" && ! -e "$bundle/python/tests" && ! -e "$bundle/src" ]]
+node "$bundle/dist/env.js" setup
+node "$bundle/dist/env.js" doctor
+printf '%s\n' '- insert:' '    - id: kd1-smoke-driver' '      name: ./profile-driver.mjs' > "$work/check.yml"
+run() {
+  timeout 90s dsh --profile kd1-smoke --patch "$work/check.yml" --no-open --port 0 2>&1 | sed -E 's/\?token=[^ ]+/?token=REDACTED/g' | tee "$work/run.log"
+  grep -q KD1_PROFILE_OK "$work/run.log"
+}
+run
+KD1_RESTART=1 run
+node "$bundle/dist/env.js" clear-cache "$PWD"
+test -z "$(find kd1-experiments/artifacts -name '*.json' -print -quit)"
+test -n "$(find kd1-experiments -name revision.json -print -quit)"
+find kd1-experiments -type f -exec sha256sum {} + > "$work/files"
+grep -q '\.mp4$' "$work/files"
+grep -q '\.png$' "$work/files"
+dsh plugin --profile kd1-smoke remove dsh-kd1-anime
+dsh --profile kd1-smoke --dump-config > "$work/after"
+cmp "$work/before" "$work/after"
+sha256sum --check --quiet "$work/files"

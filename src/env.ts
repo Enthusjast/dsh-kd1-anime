@@ -1,0 +1,47 @@
+#!/usr/bin/env node
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { config, environment, root } from './config.js'
+
+function invoke(file: string, args: string[], cwd: string) {
+  const result = spawnSync(file, args, {
+    stdio: 'inherit', cwd, timeout: 300000,
+    env: { ...process.env, UV_PROJECT_ENVIRONMENT: environment },
+  })
+  if (result.error) console.error(result.error.message)
+  return result.status === 0
+}
+
+const [, , command, interpreter] = process.argv
+if (command === 'setup') {
+  if (!invoke('uv', ['sync', '--project', join(root, 'python'), '--frozen', '--no-dev',
+    '--no-editable', '--reinstall-package', 'kd1-learning', '--python', '3.13'], root)) {
+    console.error('请安装 uv 并检查 Python 3.13、PyPI 连接和目录权限。')
+    process.exitCode = 1
+  } else console.log('已安装：' + config().python)
+} else if (command === 'doctor') {
+  const { python } = config({ python: interpreter })
+  const cwd = mkdtempSync(join(tmpdir(), 'kd1-doctor-'))
+  try {
+    const checks = [
+      ['Python 3.13 / 3.14', ['-c', 'import sys; print(sys.version); sys.exit(sys.version_info[:2] not in [(3,13),(3,14)])']],
+      ['工作进程及依赖', ['-c', 'import kd1_learning, manimgx, numpy, PIL, fastjsonschema, av']],
+      ['中文与公式静图', ['-m', 'kd1_learning.doctor', 'png']],
+      ['短视频编码', ['-m', 'kd1_learning.doctor', 'mp4']],
+    ] as const
+    for (const [label, args] of checks) {
+      console.log(label, python)
+      if (!invoke(python, ['-I', ...args], cwd)) {
+        console.error(label + '失败；检查解释器路径，运行 kd1-env setup，并检查 Vulkan 或软件后端。')
+        process.exitCode = 1
+        break
+      }
+    }
+    if (spawnSync('ffmpeg', ['-version']).status !== 0) console.log('未安装 FFmpeg CLI，仅扩展媒体功能不可用。')
+  } finally { rmSync(cwd, { recursive: true, force: true }) }
+} else {
+  console.error('kd1-env setup | doctor [绝对路径/python]')
+  process.exitCode = 2
+}

@@ -61,7 +61,7 @@ function obs(r: Record<string, any>, name: string) {
 
 it('keeps immutable versions across follow-ups, concurrent branches and plugin reload', async () => {
   const { invoke, ctx, agent, fiber, dir, root, loop } = await setup()
-  expect((await ctx.skills.get('kd1-learning'))?.content).toContain('kd1_probe')
+  expect((await ctx.skills.get('dsh-kd1-anime'))?.content).toContain('kd1_probe')
   const lesson = {
     topic: '音频采样与文件大小', parameters: { rate: 48, seconds: 2, channels: 1 },
     scene: {
@@ -88,7 +88,7 @@ it('keeps immutable versions across follow-ups, concurrent branches and plugin r
   expect(zero.parameters.rate).toBe(24)
   await fiber.dispose()
   expect(ctx.tools.get('kd1_visualize')).toBeUndefined()
-  expect(await ctx.skills.get('kd1-learning')).toBeUndefined()
+  expect(await ctx.skills.get('dsh-kd1-anime')).toBeUndefined()
   await ctx.plugin(plugin, settings)
   const [longer, shorter] = await Promise.all([{ seconds: 3 }, { seconds: 1 }].map(changes =>
     execute(ctx, agent, AbortSignal.timeout(30000), settings, 'compare', { experimentId, baseRevision: 1, changes })))

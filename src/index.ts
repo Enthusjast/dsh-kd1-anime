@@ -16,14 +16,14 @@ export const Config: Schema<Config> = Schema.object({
   timeoutMs: Schema.number().description('单次工作进程超时（毫秒）'),
 })
 
-const directory = new URL('../skills/kd1-learning/', import.meta.url)
+const directory = new URL('../skills/dsh-kd1-anime/', import.meta.url)
 const path = fileURLToPath(new URL('SKILL.md', directory))
 
 // Only our bundled skill's fixed two-line front matter is accepted here.
 async function readSkill(signal?: AbortSignal) {
   const raw = await readFile(path, { encoding: 'utf8', signal })
-  const header = /^---\r?\nname: kd1-learning\r?\ndescription: (.+)\r?\n---\r?\n/u.exec(raw)
-  if (!header?.[1]) throw new Error('kd1-learning 技能元数据缺失')
+  const header = /^---\r?\nname: dsh-kd1-anime\r?\ndescription: (.+)\r?\n---\r?\n/u.exec(raw)
+  if (!header?.[1]) throw new Error('dsh-kd1-anime 技能元数据缺失')
   return { description: header[1], content: raw.slice(header[0].length).trim() }
 }
 
@@ -34,7 +34,7 @@ export function apply(ctx: Context, raw?: Config): void {
     async list({ signal }) {
       const { description } = await readSkill(signal)
       return [{
-        name: 'kd1-learning', description, path, provider: name,
+        name: 'dsh-kd1-anime', description, path, provider: name,
         source: 'bundled', rank: BUNDLED_SKILL_RANK, locator: path,
         invocation: { modelInvocable: true, userInvocable: true },
         resourceBase: { kind: 'directory', path: fileURLToPath(directory) },

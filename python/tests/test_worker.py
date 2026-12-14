@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from kd1_learning.__main__ import parse, process, validator
+from dsh_kd1_anime.__main__ import parse, process, validator
 
 
 def request(topic, scene, **fields):

@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from kd1_learning.export import render
-from kd1_learning.lesson import solve
+from dsh_kd1_anime.export import render
+from dsh_kd1_anime.lesson import solve
 
 
 @pytest.fixture(autouse=True)

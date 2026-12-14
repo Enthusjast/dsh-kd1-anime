@@ -10,7 +10,7 @@ import type { RenderQueue } from './queue.js'
 import { inputs, resultSchema, type Foreground } from './schema.js'
 
 const descriptions = {
-  visualize: '按学习者自选主题绘制图解或动画。将内容编排为 scene 图元、文字及可选读数，topic 仅作标题。无需题型编号。先参考 kd1-learning 技能。',
+  visualize: '按学习者自选主题绘制图解或动画。将内容编排为 scene 图元、文字及可选读数，topic 仅作标题。无需题型编号。先参考 dsh-kd1-anime 技能。',
   compare: '从指定基准修订派生对照图，保留原版，列出改动、固定条件和数值差异。优先只改一个因素。',
   probe: '读取指定修订在给定位置的量、单位、方法或不可用原因，返回局部静图，不修改修订。',
 }

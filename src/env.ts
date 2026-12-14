@@ -18,7 +18,7 @@ function invoke(file: string, args: string[], cwd: string) {
 const [, , command, target] = process.argv
 if (command === 'setup') {
   if (!invoke('uv', ['sync', '--project', join(root, 'python'), '--frozen', '--no-dev',
-    '--no-editable', '--reinstall-package', 'kd1-learning', '--python', '3.13'], root)) {
+    '--no-editable', '--reinstall-package', 'dsh-kd1-anime', '--python', '3.13'], root)) {
     console.error('请安装 uv 并检查 Python 3.13、PyPI 连接和目录权限。')
     process.exitCode = 1
   } else console.log('已安装：' + config().python)
@@ -28,9 +28,9 @@ if (command === 'setup') {
   try {
     const checks = [
       ['Python 3.13 / 3.14', ['-c', 'import sys; print(sys.version); sys.exit(sys.version_info[:2] not in [(3,13),(3,14)])']],
-      ['工作进程及依赖', ['-c', 'import kd1_learning, manimgx, numpy, PIL, fastjsonschema, av']],
-      ['中文与公式静图', ['-m', 'kd1_learning.doctor', 'png']],
-      ['短视频编码', ['-m', 'kd1_learning.doctor', 'mp4']],
+      ['工作进程及依赖', ['-c', 'import dsh_kd1_anime, manimgx, numpy, PIL, fastjsonschema, av']],
+      ['中文与公式静图', ['-m', 'dsh_kd1_anime.doctor', 'png']],
+      ['短视频编码', ['-m', 'dsh_kd1_anime.doctor', 'mp4']],
     ] as const
     for (const [label, args] of checks) {
       console.log(label, python)

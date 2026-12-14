@@ -12,7 +12,7 @@ async function exercise(ctx) {
   })
   try {
     const { agent } = handle
-    const skill = await ctx.skills.get('kd1-learning', { scope: agent })
+    const skill = await ctx.skills.get('dsh-kd1-anime', { scope: agent })
     assert.match(skill.content, /kd1_compare/)
     async function call(name, args) {
       const start = performance.now()

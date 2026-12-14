@@ -1,5 +1,5 @@
 ---
-name: kd1-learning
+name: dsh-kd1-anime
 description: 把用户自选的学习内容、题目或材料变成图解、步骤演示或短动画，也可继续改条件、在某时刻停下来观察。不限学科，无需预设题型。
 ---
 

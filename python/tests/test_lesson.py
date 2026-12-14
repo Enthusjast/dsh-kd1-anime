@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from kd1_learning.lesson import solve
+from dsh_kd1_anime.lesson import solve
 
 
 POINT = {"type": "point", "x": 0, "y": 0}

@@ -17,7 +17,7 @@ it('rejects malformed requests on both sides, including non-finite and oversized
   }
   const raw = invalid.map((s: unknown) => JSON.stringify(s)).concat(['{', ' '.repeat(65537), JSON.stringify(example).replace('"at":0', '"at":1e999')])
   for (const input of raw) {
-    const p = spawnSync(python, ['-I', '-m', 'kd1_learning'], { input, encoding: 'utf8' })
+    const p = spawnSync(python, ['-I', '-m', 'dsh_kd1_anime'], { input, encoding: 'utf8' })
     expect(p.status, p.stderr).toBe(2)
     expect(p.stdout).toBe('')
     expect(p.stderr).toContain('invalid_request')
@@ -27,9 +27,9 @@ it('rejects malformed requests on both sides, including non-finite and oversized
 it('renders a real probe in isolation, then rejects tampered responses and files', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'kd1-contract-'))
   try {
-    writeFileSync(join(dir, 'kd1_learning.py'), 'raise RuntimeError("must not be imported")')
+    writeFileSync(join(dir, 'dsh_kd1_anime.py'), 'raise RuntimeError("must not be imported")')
     const input = request(example)
-    const p = spawnSync(python, ['-I', '-m', 'kd1_learning'], {
+    const p = spawnSync(python, ['-I', '-m', 'dsh_kd1_anime'], {
       cwd: dir, env: { ...process.env, PYTHONPATH: dir }, encoding: 'utf8', input: JSON.stringify(input),
     })
     expect(p.status, p.stderr).toBe(0)

@@ -27,10 +27,10 @@ dsh web
 
 **从 0.1.0 升级**：安装新包后重新 `setup`。若手动配置过解释器，请改用新环境。0.2.0 的协议 v2 保存用户主题和完整场景，旧版的参数记录没有场景，不能直接派生。旧图、视频和记录仍在原目录；可让 dsh 依据原问题重新画图。不要把旧的 `model` 参数传给新接口。
 
-已有专用 Python 环境时，可跳过 `setup`。环境须安装匹配的 `kd1-learning` 工作进程及其锁定依赖。先运行 `node "$KD1/dist/env.js" doctor /绝对路径/bin/python`。在对应 profile 的 `cordis.patch.yml` 加入以下条目，替换路径后重启：
+已有专用 Python 环境时，可跳过 `setup`。环境须安装匹配的 `dsh-kd1-anime` 工作进程及其锁定依赖。先运行 `node "$KD1/dist/env.js" doctor /绝对路径/bin/python`。在对应 profile 的 `cordis.patch.yml` 加入以下条目，替换路径后重启：
 
 ```yaml
-- id: kd1-learning
+- id: dsh-kd1-anime
   config:
     python: /opt/kd1/bin/python
     timeoutMs: 120000
@@ -40,7 +40,7 @@ dsh web
 
 ## 使用与追问
 
-在本地可写工作区选标准模式，说「用 kd1-learning 帮我画出……」。只要求解释时可以不出图。默认输出 PNG；需要演示变化时可指定 MP4，1280×720、30 fps，最长 10 秒。更长的学习内容可拆成多次讲解。
+在本地可写工作区选标准模式，说「用 dsh-kd1-anime 帮我画出……」。只要求解释时可以不出图。默认输出 PNG；需要演示变化时可指定 MP4，1280×720、30 fps，最长 10 秒。更长的学习内容可拆成多次讲解。
 
 - `kd1_visualize`：由 dsh 将内容编排为 `topic` 和 `scene`，可选 `parameters`。工具不把标题发给另一个模型。返回 `experimentId`、`revision`、文件路径和实际读数。
 - `kd1_compare`：从 `baseRevision` 派生，`changes` 只填要修改的既有数字或短文本参数。两幅图共用布局与时间轴。改图解结构或换主题时新建场景。
@@ -74,4 +74,4 @@ pnpm pack
 
 `test:release` 需要 PATH 里有指定版本的 dsh，在临时 HOME 实际安装、启动两次 Web 标准预设、卸载并检查作品摘要。`pnpm pack` 仅创建本地 tarball。`pnpm setup:python` 准备默认环境，`pnpm doctor` 运行自检，`python/.venv` 是独立的开发环境。
 
-[场景参数与示例](skills/kd1-learning/references/scene.md) · 源码仓库另含 `examples/learning.md` 和 `docs/compatibility.md`。许可见 `LICENSE`。
+[场景参数与示例](skills/dsh-kd1-anime/references/scene.md) · 源码仓库另含 `examples/learning.md` 和 `docs/compatibility.md`。许可见 `LICENSE`。

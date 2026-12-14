@@ -8,7 +8,7 @@ trap 'rm -rf -- "$work"' EXIT
 pnpm pack --pack-destination "$work"
 tar -tzf "$work"/*.tgz > "$work/contents"
 grep -qx 'package/protocol/v2/request.json' "$work/contents"
-if grep -Eq '^package/(protocol/v1/|python/src/kd1_learning/models/|python/\.venv/)' "$work/contents"; then
+if grep -Eq '^package/(protocol/v1/|python/src/dsh_kd1_anime/models/|python/\.venv/)' "$work/contents"; then
   echo '发布包包含旧协议、专题适配或虚拟环境。' >&2
   exit 1
 fi

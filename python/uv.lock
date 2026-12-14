@@ -56,6 +56,35 @@ wheels = [
 ]
 
 [[package]]
+name = "dsh-kd1-anime"
+version = "0.2.0"
+source = { editable = "." }
+dependencies = [
+    { name = "av" },
+    { name = "fastjsonschema" },
+    { name = "manimgx" },
+    { name = "numpy" },
+    { name = "pillow" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "av", specifier = ">=18,<20" },
+    { name = "fastjsonschema", specifier = ">=2.21,<3" },
+    { name = "manimgx", specifier = "==0.1.1" },
+    { name = "numpy", specifier = ">=2.4.3,<3" },
+    { name = "pillow", specifier = ">=12.2,<14" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=9,<10" }]
+
+[[package]]
 name = "fastjsonschema"
 version = "2.22.3"
 source = { registry = "https://pypi.org/simple" }
@@ -84,35 +113,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/da/cf/bd7e70bb7b8dfd77a
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b1/68/d5e9e6e0d6e43107d8393d2ee3d231dbb597bf93052c6f3117b313724980/isosurfaces-0.1.2-py3-none-any.whl", hash = "sha256:525a49ba93f4dbc35303cd2faf30976af0f99d9274cfa2787aec016b8ef96c64", size = 11649, upload-time = "2024-02-26T00:20:41.308Z" },
 ]
-
-[[package]]
-name = "kd1-learning"
-version = "0.2.0"
-source = { editable = "." }
-dependencies = [
-    { name = "av" },
-    { name = "fastjsonschema" },
-    { name = "manimgx" },
-    { name = "numpy" },
-    { name = "pillow" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "av", specifier = ">=18,<20" },
-    { name = "fastjsonschema", specifier = ">=2.21,<3" },
-    { name = "manimgx", specifier = "==0.1.1" },
-    { name = "numpy", specifier = ">=2.4.3,<3" },
-    { name = "pillow", specifier = ">=12.2,<14" },
-]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=9,<10" }]
 
 [[package]]
 name = "manimgx"

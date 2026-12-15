@@ -1,0 +1,305 @@
+"""One sandbox request. Media validation runs separately, with no scene mounted."""
+
+import json
+import sys
+from bisect import bisect_right
+from contextlib import nullcontext
+from fractions import Fraction
+from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
+
+from PIL import Image
+
+SOURCE = Path("scene.py")
+OUT = Path("out")
+SIZES = {"draft": (1280, 720), "final": (1920, 1080)}
+# GX Sheets: 960×540 tiles, 28 px captions, 8 px gutters, at most 2×3.
+SHEET_SIZES = {(960, 568), (1928, 568), (1928, 1144), (1928, 1720)}
+FPS = 30
+MAX_FRAMES = 20 * FPS
+MAX_SAMPLES = 36
+
+
+class Rejected(Exception):
+    def __init__(self, code: str):
+        self.code = code
+
+
+def _report(**fields):
+    return {"layout": "unchecked", "checkedAt": [], "timeline": [], "diagnostics": [], **fields}
+
+
+def _index(at):
+    if at == "end":
+        return None
+    if not 0 <= at <= 20:
+        raise Rejected("time_out_of_range")
+    # Compare observed timestamps directly, including the float for k/30.
+    return bisect_right(range(MAX_FRAMES + 1), at, key=lambda k: k / FPS) - 1
+
+
+def _location():
+    # GX's _written would stop at this worker's sampling adapter, not the scene.
+    source = str(SOURCE.absolute())
+    frame = sys._getframe(1)
+    while frame and frame.f_code is not _take.__code__:
+        if frame.f_code.co_filename == source:
+            return frame.f_code.co_filename, frame.f_lineno
+        frame = frame.f_back
+    return None
+
+
+def _take(kind, request):
+    import manimgx as gx
+    from manimgx.cli import diagnostics, storyboard
+    from manimgx.rendering.film import Cut
+
+    from .diagnostics import classify
+
+    action = request["action"]
+    times = request.get("times", [])
+    if len(times) > MAX_SAMPLES:
+        raise Rejected("sample_limit")
+    pending = sorted({_index(t) for t in times if t != "end"}, reverse=True)
+    target = _index(request.get("at", "end"))
+    size = SIZES[request.get("preset", "draft")]
+    gx.config.pixel_width, gx.config.pixel_height = size
+    gx.config.frame_rate = FPS
+    sheets = storyboard.Sheets(OUT / "sheet.png") if action == "inspect" else None
+    layout = diagnostics.Layout()
+    sampled = []
+    partial = False
+    actual = None
+
+    def sample(when, where):
+        if len(sampled) >= MAX_SAMPLES:
+            raise Rejected("sample_limit")
+        sampled.append(float(when))
+        seen = None if made.three_d else diagnostics.view(made)
+        marks = [] if seen is None else layout.see((when, where), seen)
+        if sheets:
+            pixels = made.film.picture(made.camera, made.display_list())
+            tile = storyboard.tile(pixels, *size)
+            if marks:
+                storyboard._mark(tile, seen, marks)
+            caption = f"t={float(when):g}s"
+            if where:
+                caption += f" scene.py:{where[1]}"
+            sheets.add(caption, tile)
+
+    class Sampling(gx.Scene):
+        # As in GX inspect, read the mutable world at the sampled instants. The
+        # frame sink may run later, after the world has already changed.
+        def _pure_tweens(self, anim, alpha):
+            if pending and pending[-1] < self.frame + len(alpha):
+                return None
+            return super()._pure_tweens(anim, alpha)
+
+        def _emit(self, repeat=1):
+            nonlocal target
+            if self.frame + repeat > MAX_FRAMES:
+                raise Rejected("duration_limit")
+            if self.num_plays == len(self.film.plays):  # GX's closing frame
+                if action == "frame" and target is None:
+                    target = self.frame
+            while pending and pending[-1] < self.frame + repeat:
+                sample(Fraction(pending.pop(), FPS), _location())
+            super()._emit(repeat)
+
+    def ended(play, animations):
+        nonlocal partial
+        if play.end > 20:
+            raise Rejected("duration_limit")
+        if len(made.film.plays) > 256:
+            raise Rejected("sample_limit")
+        if action == "frame":
+            return
+        if not times:
+            sample(play.end, play.where)
+        elif not pending and "end" not in times:
+            partial = True
+            raise Cut
+
+    def capture(frame):
+        nonlocal actual
+        if target is not None and frame.index <= target < frame.index + frame.repeat:
+            # A held frame arrives only once. Its draw callback expires at the next frame.
+            image = Image.frombuffer("RGBA", size, frame.pixels(), "raw", "RGBA", 0, 1)
+            image.save(OUT / "frame.png")
+            actual = target / FPS
+
+    observed = type(kind.__name__, (kind, Sampling), {"__module__": kind.__module__})
+    made = observed()
+    try:
+        # The GX muxer creates sibling files. Only the finished bytes may cross
+        # from the sandbox's private tmpfs into the pre-mounted output file.
+        with TemporaryDirectory(dir="/tmp") if action == "render" else nullcontext() as scratch:
+            video = Path(scratch) / "video.mp4" if scratch else None
+            film = made.render(video, plays=ended, frames=capture if action == "frame" else None)
+            if video:
+                copyfile(video, OUT / "video.mp4")
+        if pending or (action == "frame" and actual is None):
+            raise Rejected("time_out_of_range")
+        if action != "frame" and ("end" in times or not times and not film.plays):
+            last = Fraction(film.frame_count - 1, FPS)
+            if not sampled or sampled[-1] != float(last):
+                sample(last, film.plays[-1].where if film.plays else None)
+    finally:
+        if sheets:
+            sheets.close()
+
+    result = _report(timeline=[float(play.end) for play in film.plays], fps=FPS, partial=partial)
+    if not partial:
+        result["duration"] = film.frame_count / FPS
+    if action != "inspect":
+        result.update(width=size[0], height=size[1])
+    if action == "frame":
+        return dict(result, actualTime=actual)
+    result["sampledAt"] = sampled
+    if made.three_d:
+        return dict(result, layout="skipped_3d")
+    issues = result["diagnostics"]
+    for key in layout.numbers:
+        problem = layout.found[key]
+        for when, where in problem.moments:
+            diagnostic = {"code": classify(problem), "time": float(when)}
+            if where and where[0] == str(SOURCE.absolute()):
+                diagnostic["sourceLine"] = where[1]
+            if diagnostic not in issues:
+                issues.append(diagnostic)
+            if len(issues) == 64:
+                break
+        if len(issues) == 64:
+            break
+    return dict(result, layout="issues" if issues else "passed", checkedAt=sampled)
+
+
+def _scene(request):
+    from manimgx.cli.scenes import Mistake, load, pick
+
+    try:
+        kind = pick(SOURCE, load(SOURCE), request["sceneClass"])
+    except Mistake:
+        raise Rejected("missing_scene") from None
+    return _take(kind, request)
+
+
+def _png():
+    source = Path("input.png")
+    with Image.open(source, formats=["PNG"]) as image:
+        if ((image.size not in SHEET_SIZES and image.size not in SIZES.values())
+                or image.mode not in ("RGB", "RGBA") or image.is_animated):
+            raise Rejected("invalid_media")
+        image.verify()
+    with Image.open(source, formats=["PNG"]) as image:
+        image.load()
+        image.info.clear()
+        image.save(OUT / "frame.png")
+        return _report(width=image.width, height=image.height)
+
+
+def _video(request):
+    import av
+
+    verify = request["action"] == "verify"
+    with av.open("input.mp4", format="mov", options={"enable_drefs": "0"}) as movie:
+        audio = movie.streams.audio
+        if len(movie.streams.video) != 1 or len(audio) > 1 or len(movie.streams) != 1 + len(audio):
+            raise Rejected("invalid_media")
+        stream = movie.streams.video[0]
+        codec = stream.codec_context
+        size = codec.width, codec.height
+        # GX encodes a hold as a single H.264 frame lasting several 30 Hz
+        # ticks. average_rate is therefore not the nominal scene frame rate.
+        if (size not in SIZES.values() or ("preset" in request and size != SIZES[request["preset"]])
+                or codec.name != "h264" or stream.duration is None
+                or (stream.time_base != Fraction(1, FPS) and stream.average_rate != FPS)):
+            raise Rejected("invalid_media")
+        ticks = stream.duration * stream.time_base * FPS
+        if (ticks.denominator != 1 or not 0 < stream.frames <= ticks <= MAX_FRAMES
+                or movie.duration is None or abs(movie.duration / av.time_base - ticks / FPS) > 0.001):
+            raise Rejected("invalid_media")
+        ticks = int(ticks)
+        if audio:
+            sound = audio[0].codec_context
+            if sound.name != "aac" or sound.rate != 48000 or sound.channels not in (1, 2):
+                raise Rejected("invalid_media")
+            sound.options = {"err_detect": "explode"}
+        target = ticks // 2 if verify else _index(request["at"])
+        if target is None:
+            target = ticks - 1
+        if target >= ticks:
+            raise Rejected("time_out_of_range")
+        codec.options = {"err_detect": "explode"}
+        codec.thread_count = 2
+        position = count = samples = 0
+        for frame in movie.decode():
+            if frame.is_corrupt or frame.pts is None:
+                raise Rejected("invalid_media")
+            if isinstance(frame, av.AudioFrame):
+                if frame.pts * frame.time_base * 48000 != samples:
+                    raise Rejected("invalid_media")
+                samples += frame.samples
+                if samples > ticks * 48000 // FPS:
+                    raise Rejected("invalid_media")
+                continue
+            length = frame.duration * frame.time_base * FPS
+            if ((frame.width, frame.height) != size or frame.pts * frame.time_base * FPS != position
+                    or length.denominator != 1 or not 0 < length <= ticks - position):
+                raise Rejected("invalid_media")
+            if position <= target < position + length:
+                picture = frame.to_image()
+            count += 1
+            position += int(length)
+        if count != stream.frames or position != ticks or (audio and samples != ticks * 48000 // FPS):
+            raise Rejected("invalid_media")
+        picture.save(OUT / ("poster.png" if verify else "frame.png"))
+        return _report(width=size[0], height=size[1], duration=ticks / FPS, fps=FPS, actualTime=target / FPS)
+
+
+def _error(error, media):
+    if isinstance(error, Rejected):
+        code = error.code
+    elif isinstance(error, ImportError):
+        bad_api = error.name in {"manim", "manimlib"} or (
+            error.name == "manimgx" and not isinstance(error, ModuleNotFoundError)
+        )
+        code = "unsupported_api" if bad_api else "dependency_missing"
+    elif media:
+        code = "invalid_media"
+    elif isinstance(error, SyntaxError):
+        code = "syntax_error"
+    elif isinstance(error, (AttributeError, NameError, NotImplementedError, TypeError)):
+        code = "unsupported_api"
+    else:
+        code = "runtime_error"
+    issue = {"code": code}
+    if not media:
+        source = str(SOURCE.absolute())
+        trace = error.__traceback__
+        while trace:
+            if trace.tb_frame.f_code.co_filename == source:
+                issue["sourceLine"] = trace.tb_lineno
+            trace = trace.tb_next
+        if isinstance(error, SyntaxError) and error.filename == source and error.lineno:
+            issue["sourceLine"] = error.lineno
+    return _report(diagnostics=[issue])
+
+
+def process(request):
+    action = request["action"]
+    try:
+        if action == "png":
+            return _png()
+        if action in {"verify", "decode"}:
+            return _video(request)
+        return _scene(request)
+    except (Exception, SystemExit) as error:
+        # Neither exception text nor stdout from the scene belongs in a report.
+        return _error(error, action in {"verify", "decode", "png"})
+
+
+if __name__ == "__main__":
+    report = process(json.load(sys.stdin))
+    (OUT / "report.json").write_text(json.dumps(report, allow_nan=False), encoding="utf-8")

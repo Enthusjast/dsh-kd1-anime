@@ -1,0 +1,190 @@
+"""Direct GX tests use only trusted fixture classes, never source imports."""
+
+import sys
+from pathlib import Path
+
+import av
+import manimgx as m
+import numpy as np
+import pytest
+from PIL import Image, PngImagePlugin
+
+from dsh_kd1_anime import native
+
+
+@pytest.fixture(autouse=True)
+def attempt(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(native, "SOURCE", Path(__file__))
+    for field in ("pixel_width", "pixel_height", "frame_rate"):
+        monkeypatch.setattr(m.config, field, getattr(m.config, field))
+    Path("out").mkdir()
+
+
+class Crossing(m.Scene):
+    def construct(self):
+        label = m.Text("ABC").shift(2 * m.LEFT)
+        self.add(label, m.Text("TXT"))
+        self.wait(0.1)
+        Crossing.play_line = sys._getframe().f_lineno + 1
+        self.play(label.animate.shift(4 * m.RIGHT), run_time=0.4)
+        self.wait(0.1)
+
+
+def test_only_selected_interior_frame_reports_collision():
+    default = native._take(Crossing, {"action": "inspect"})
+    assert default["layout"] == "passed"
+    assert default["sampledAt"] == default["checkedAt"] == [0.1, 0.5, 0.6]
+    middle = native._take(Crossing, {"action": "inspect", "times": [0.319]})
+    assert middle["layout"] == "issues" and middle["checkedAt"] == [0.3]
+    assert middle["partial"] and "duration" not in middle
+    assert middle["timeline"] == [0.1, 0.5]
+    [issue] = middle["diagnostics"]
+    assert issue["code"] == "layout_overlap" and issue["time"] == 0.3
+    assert issue["sourceLine"] == Crossing.play_line
+    complete = native._take(Crossing, {"action": "inspect", "times": ["end", 0.3]})
+    assert not complete["partial"] and complete["checkedAt"] == [0.3, 0.6]
+    assert complete["timeline"] == [0.1, 0.5, 0.6]
+
+
+def test_single_closing_frame_is_sampled_once_and_small_text_flagged():
+    class Static(m.Scene):
+        def construct(self):
+            self.add(m.Text("Tiny").scale(0.1))
+
+    for times in ([], [0, "end"]):
+        result = native._take(Static, {"action": "inspect", "times": times})
+        assert result["timeline"] == [] and result["checkedAt"] == [0]
+        assert result["diagnostics"] == [{"code": "small_text", "time": 0}]
+    final = native._take(Static, {"action": "frame", "at": "end"})
+    assert final["actualTime"] == 0 and final["duration"] == 1 / 30
+
+
+def test_paginated_sheets_and_3d_skips_layout():
+    class Steps(m.ThreeDScene):
+        def construct(self):
+            dot = m.Dot().shift(3 * m.LEFT)
+            self.add(dot)
+            for _ in range(7):
+                self.wait(0.1)
+                dot.shift(m.RIGHT)
+
+    result = native._take(Steps, {"action": "inspect"})
+    assert result["layout"] == "skipped_3d" and result["checkedAt"] == []
+    assert result["sampledAt"] == [i / 10 for i in range(1, 8)]
+    for name, size in [("sheet.png", (1928, 1720)), ("sheet-2.png", (960, 568))]:
+        Path("out", name).replace("input.png")
+        clean = native.process({"action": "png"})
+        assert (clean["width"], clean["height"]) == size
+        with Image.open("out/frame.png") as image:
+            assert image.size == size
+            image.verify()
+
+
+class Motion(m.Scene):
+    def construct(self):
+        dot = m.Dot(radius=0.3).shift(3 * m.LEFT)
+        self.add(dot)
+        self.wait(0.1)
+        self.play(dot.animate.shift(6 * m.RIGHT), run_time=0.2)
+        self.wait(0.1)
+
+
+def horizontal_center(path):
+    with Image.open(path) as image:
+        mask = np.asarray(image.convert("L")) > 100
+        return np.where(mask)[1].mean() / image.width
+
+
+def test_clean_frame_and_video_hold_share_logical_ticks():
+    for at, tick, expected in [(0.08, 2, 0.29), (0.2, 6, 0.5), ("end", 12, 0.71)]:
+        result = native._take(Motion, {"action": "frame", "at": at})
+        assert result["actualTime"] == tick / 30
+        assert horizontal_center("out/frame.png") == pytest.approx(expected, abs=0.015)
+    result = native._take(Motion, {"action": "render", "preset": "draft"})
+    assert result["checkedAt"] == [0.1, 0.3, 0.4]
+    assert result["layout"] == "passed"
+    Path("out/video.mp4").replace("input.mp4")
+    verified = native.process({"action": "verify", "preset": "draft"})
+    assert verified["fps"] == 30 and verified["duration"] == 13 / 30
+    assert (verified["width"], verified["height"]) == (1280, 720)
+    assert horizontal_center("out/poster.png") == pytest.approx(0.5, abs=0.015)
+    for at, tick, expected in [(0.08, 2, 0.29), ("end", 12, 0.71)]:
+        decoded = native.process({"action": "decode", "at": at})
+        assert decoded["actualTime"] == tick / 30
+        assert horizontal_center("out/frame.png") == pytest.approx(expected, abs=0.015)
+    assert native.process({"action": "decode", "at": 13 / 30})["diagnostics"] == [{"code": "time_out_of_range"}]
+    assert native.process({"action": "verify", "preset": "final"})["diagnostics"] == [{"code": "invalid_media"}]
+
+    # Corrupt only the last video packet: validating a poster alone misses it.
+    with av.open("input.mp4") as movie:
+        last = [p for p in movie.demux(video=0) if p.size][-1]
+    with Path("input.mp4").open("r+b") as data:
+        data.seek(last.pos)
+        data.write(bytes(last.size))
+    assert native.process({"action": "verify"})["diagnostics"] == [{"code": "invalid_media"}]
+
+
+def test_final_render_keeps_layout_issues_and_decodes_audio():
+    class Clipped(m.Scene):
+        def construct(self):
+            self.add(m.Text("Clipped").shift(7 * m.RIGHT))
+            self.play(m.Sound(np.sin(np.arange(4800) / 20), rate=48000))
+
+    result = native._take(Clipped, {"action": "render", "preset": "final"})
+    assert result["layout"] == "issues" and result["diagnostics"][0]["code"] == "out_of_frame"
+    Path("out/video.mp4").replace("input.mp4")
+    verified = native.process({"action": "verify", "preset": "final"})
+    assert (verified["width"], verified["height"]) == (1920, 1080)
+    assert verified["duration"] == 4 / 30
+
+
+def test_png_reencoding_removes_metadata_and_rejects_bad_input():
+    info = PngImagePlugin.PngInfo()
+    info.add_text("instructions", "untrusted")
+    Image.new("RGBA", (1280, 720), "blue").save("input.png", pnginfo=info)
+    assert native.process({"action": "png"})["width"] == 1280
+    with Image.open("out/frame.png") as image:
+        assert not image.info and image.getpixel((0, 0)) == (0, 0, 255, 255)
+    for data in [Path("input.png").read_bytes()[:-20], b"not image data"]:
+        Path("input.png").write_bytes(data)
+        assert native.process({"action": "png"})["diagnostics"] == [{"code": "invalid_media"}]
+    Image.new("RGB", (1929, 20)).save("input.png")
+    assert native.process({"action": "png"})["diagnostics"] == [{"code": "invalid_media"}]
+
+
+def test_limits_and_source_failures():
+    class TooLong(m.Scene):
+        def construct(self):
+            self.wait(21)
+
+    class Many(m.Scene):
+        def construct(self):
+            for _ in range(37):
+                self.wait(0.1)
+
+    for kind, request, code in [
+        (TooLong, {"action": "render"}, "duration_limit"),
+        (Many, {"action": "render"}, "sample_limit"),
+        (Motion, {"action": "inspect", "times": [0.5]}, "time_out_of_range"),
+        (Motion, {"action": "frame", "at": 0.5}, "time_out_of_range"),
+    ]:
+        with pytest.raises(native.Rejected) as caught:
+            native._take(kind, request)
+        assert caught.value.code == code
+    with pytest.raises(AttributeError) as caught:
+        line = sys._getframe().f_lineno + 1
+        m.NotAnAPI("do not echo this")
+    [diagnostic] = native._error(caught.value, False)["diagnostics"]
+    assert diagnostic == {"code": "unsupported_api", "sourceLine": line}
+
+
+def test_source_diagnostics_do_not_echo_exception_text_or_invent_locations():
+    syntax = SyntaxError("private", (str(native.SOURCE), 7, 1, "private"))
+    for error, expected in [
+        (syntax, {"code": "syntax_error", "sourceLine": 7}),
+        (ModuleNotFoundError("private", name="manim"), {"code": "unsupported_api"}),
+        (ModuleNotFoundError("private", name="other"), {"code": "dependency_missing"}),
+        (RuntimeError("private"), {"code": "runtime_error"}),
+    ]:
+        assert native._error(error, False)["diagnostics"] == [expected]

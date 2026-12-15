@@ -1,9 +1,8 @@
 import { readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 import { Failure, invalid } from '../contracts.js'
-import { revision } from '../experiments/store.js'
 import { bounded, digest, directory, hasCode } from '../results/media.js'
-import { parseCall, validateReport, type Report, type SceneCall } from './protocol.js'
+import { parseCall, rejectLegacy, validateReport, type Report, type SceneCall } from './protocol.js'
 
 export type Source = {
   protocol: 1; source: string; sceneClass: string; sha256: string; environment: string; baseRevision?: number
@@ -13,8 +12,8 @@ export type Artifact = {
   kind: 'storyboard' | 'frame' | 'poster' | 'video'; file: string; sha256: string; bytes: number; width: number; height: number
 }
 export type Batch = {
-  id: string; createdAt: number; key: string; action: 'inspect' | 'render' | 'frame'; snapshot: string; report: Report
-  options: { times?: (number | 'end')[]; at?: number | 'end'; preset?: 'draft' | 'final'; video?: string }
+  id: string; createdAt: number; key: string; action: 'inspect' | 'render' | 'frame' | 'measure'; snapshot: string; report: Report
+  options: { times?: (number | 'end')[]; at?: number | 'end'; quantities?: string[]; preset?: 'draft' | 'final'; video?: string }
   artifacts: Artifact[]
 }
 export type Snapshot = { dir: string; number: number; meta: Source; code: Buffer; hash: string }
@@ -76,6 +75,11 @@ export async function findSource(dir: string, meta: Source, revisions: number[])
   }
 }
 
+export function batchKey(meta: Source, action: Batch['action'], options: Batch['options'], duration?: number) {
+  const inputs = action === 'measure' ? { ...options, duration } : options
+  return digest(JSON.stringify([meta.sha256, meta.sceneClass, meta.assets, meta.environment, action, inputs]))
+}
+
 export async function batches(snap: Snapshot) {
   const folder = await directory(join(snap.dir, 'results'))
   const entries = await readdir(folder, { withFileTypes: true })
@@ -84,16 +88,21 @@ export async function batches(snap: Snapshot) {
     if (!entry.isDirectory() || !/^[0-9a-f-]{36}$/.test(entry.name)) continue
     const batch = await record<Batch>(join(folder, entry.name, 'batch.json'))
     if (batch.id !== entry.name || batch.snapshot !== snap.hash || !Number.isSafeInteger(batch.createdAt) ||
-        !['inspect', 'frame', 'render'].includes(batch.action) ||
+        !['inspect', 'frame', 'render', 'measure'].includes(batch.action) ||
         !Array.isArray(batch.artifacts) || batch.artifacts.length > 6 || !batch.options ||
         batch.artifacts.some(a => !a || !/^(?:sheet(?:-[2-6])?|poster|frame)\.png$|^video\.mp4$/.test(a.file) ||
           !/^[0-9a-f]{64}$/.test(a.sha256) || !['storyboard', 'video', 'poster', 'frame'].includes(a.kind))) corrupted()
     const { video, ...options } = batch.options
+    if (Object.keys(options).some(key => !['times', 'at', 'quantities', 'preset'].includes(key))) corrupted()
     if (video !== undefined && (batch.action !== 'frame' || typeof video !== 'string' || !/^[a-f0-9]{64}$/.test(video))) corrupted()
     parseCall(batch.action === 'inspect'
       ? { ...options, action: batch.action, source: snap.meta.source, sceneClass: snap.meta.sceneClass }
       : { ...options, action: batch.action, experimentId: basename(dirname(snap.dir)), revision: snap.number })
-    validateReport(batch.report)
+    if (batch.action === 'measure') {
+      const duration = batch.report?.duration
+      if (batch.artifacts.length || !batch.report?.measurement || batch.key !== batchKey(snap.meta, batch.action, options, duration)) corrupted()
+      validateReport(batch.report, { action: batch.action, ...options, duration })
+    } else validateReport(batch.report)
     result.push(batch)
   }
   return result.sort((a, b) => b.createdAt - a.createdAt)
@@ -160,11 +169,12 @@ export async function commit(dir: string, attempt: string, code: Buffer, meta: S
 
 export async function describe(cwd: string, args: Extract<SceneCall, { action: 'describe' }>) {
   const { experimentId } = args
+  rejectLegacy(experimentId)
   const dir = await directory(join(cwd, 'kd1-experiments', experimentId))
   const revisions = await numbers(dir)
   let n = args.revision ?? revisions[0]
   // Without an explicit selection, a broken or partial inspection must not displace a usable revision.
-  if (!args.revision && experimentId.startsWith('scene_')) {
+  if (!args.revision) {
     for (const candidate of revisions) {
       const history = await batches(await snapshot(dir, candidate))
       if (history.some(b => b.action === 'inspect' && !b.report.partial && !b.report.diagnostics.length && b.artifacts.length)) {
@@ -175,15 +185,6 @@ export async function describe(cwd: string, args: Extract<SceneCall, { action: '
   }
   if (!n) invalid('该实验没有已保存的修订。')
   const info = { action: args.action, experimentId, revision: n, revisions: revisions.slice(0, 100), total: revisions.length }
-  if (experimentId.startsWith('exp_')) {
-    const input = await revision(dir, n)
-    return {
-      ...info, protocol: 'v2', topic: input.topic, parameters: input.parameters,
-      time: input.atTime ?? input.scene.time ?? 0, duration: input.scene.duration ?? 3,
-      readings: input.scene.readings?.map(item => item.name) ?? [],
-      axes: ['t', ...Object.keys(input.parameters).filter(key => typeof input.parameters[key] === 'number')],
-    }
-  }
   const snap = await snapshot(dir, n)
   const history = await batches(snap)
   const results = []
@@ -196,7 +197,10 @@ export async function describe(cwd: string, args: Extract<SceneCall, { action: '
         Object.assign(item, { unavailable: true })
       }
     }
-    results.push({ id: batch.id, action: batch.action, options: batch.options, layout: batch.report.layout,
+    results.push({ id: batch.id, action: batch.action, options: batch.options,
+      ...(batch.report.duration !== undefined && { duration: batch.report.duration }),
+      ...(batch.action === 'measure' && { provenance: 'scene_calculation', measurement: batch.report.measurement }),
+      layout: batch.report.layout,
       checkedAt: batch.report.checkedAt, partial: batch.report.partial === true,
       diagnostics: batch.report.diagnostics, artifacts })
   }

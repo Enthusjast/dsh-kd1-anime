@@ -16,6 +16,7 @@ MIB = 1024 * 1024
 SHEETS = ("sheet.png", *(f"sheet-{i}.png" for i in range(2, 7)))
 FILES = {
     "inspect": ("scene.py", SHEETS),
+    "measure": ("scene.py", ()),
     "frame": ("scene.py", ("frame.png",)),
     "render": ("scene.py", ("video.mp4",)),
     "verify": ("input.mp4", ("poster.png",)),
@@ -171,11 +172,13 @@ def restrict_syscalls() -> None:
 def inside(action: str) -> None:
     if os.getpid() != 1 or os.getuid() == 0 or os.getcwd() != "/work":
         raise PermissionError
+    # A numerical call has just one writable report, no video or GPU scratch files.
+    file_limit = 64 * 1024 if action == "measure" else (256 if action in {"inspect", "frame", "render"} else 16) * MIB
     for kind, maximum in (
-        (resource.RLIMIT_AS, 3 * 1024 * MIB), (resource.RLIMIT_CPU, 180),
+        (resource.RLIMIT_AS, 3 * 1024 * MIB), (resource.RLIMIT_CPU, 8 if action == "measure" else 180),
         (resource.RLIMIT_NPROC, 128), (resource.RLIMIT_NOFILE, 256),
         # Lavapipe maps a large sparse scratch file even for a single frame.
-        (resource.RLIMIT_FSIZE, (256 if action in {"inspect", "frame", "render"} else 16) * MIB),
+        (resource.RLIMIT_FSIZE, file_limit),
         (resource.RLIMIT_CORE, 0), (resource.RLIMIT_MEMLOCK, 0),
     ):
         resource.setrlimit(kind, (maximum, maximum))

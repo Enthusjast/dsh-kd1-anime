@@ -5,7 +5,8 @@ import { BUNDLED_SKILL_RANK } from '@deepseek-ai/dsh-skill'
 import Schema from '@deepseek-ai/schemastery'
 import { config, type PluginConfig } from './config.js'
 import { registerScene } from './tools/scene.js'
-import { registerTools } from './tools/index.js'
+import { isolationPlatform } from './runtime/isolation.js'
+import { minimalSkill } from './skill.js'
 import { RenderQueue } from './tools/queue.js'
 import { PythonSetup } from './runtime/setup.js'
 
@@ -19,12 +20,13 @@ export const Config: Schema<Config> = Schema.object({
   sceneAssets: Schema.dict(Schema.string()).description('允许场景只读的素材：工作区相对路径到 SHA-256 的映射。'),
 })
 
-const directory = new URL('../skills/dsh-kd1-anime/', import.meta.url)
+const directory = new URL(import.meta.url.endsWith('.ts') ? '../skills/dsh-kd1-anime/' : './skills/dsh-kd1-anime/', import.meta.url)
 const path = fileURLToPath(new URL('SKILL.md', directory))
 
 // Only our bundled skill's fixed two-line front matter is accepted here.
 async function readSkill(signal?: AbortSignal) {
-  const raw = await readFile(path, { encoding: 'utf8', signal })
+  const source = await readFile(path, { encoding: 'utf8', signal })
+  const raw = source.includes('kd1_scene') ? source : minimalSkill
   const header = /^---\r?\nname: dsh-kd1-anime\r?\ndescription: (.+)\r?\n---\r?\n/u.exec(raw)
   if (!header?.[1]) throw new Error('dsh-kd1-anime 技能元数据缺失')
   return { description: header[1], content: raw.slice(header[0].length).trim() }
@@ -48,13 +50,12 @@ export function apply(ctx: Context, raw?: Config): void {
     },
   }))
   const queue = new RenderQueue()
-  const setup = raw?.python === undefined ? new PythonSetup() : undefined
+  const setup = settings.pythonScenes && isolationPlatform() && raw?.python === undefined ? new PythonSetup() : undefined
   ctx.effect(() => {
     setup?.start().catch(error => {
       if (error.name !== 'AbortError') console.warn('[dsh-kd1-anime]', error.message)
     })
     return async () => { await Promise.all([queue.close(), setup?.close()]) }
   })
-  registerTools(ctx, settings, queue, setup)
   registerScene(ctx, settings, queue, setup)
 }

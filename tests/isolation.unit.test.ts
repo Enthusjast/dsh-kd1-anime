@@ -68,8 +68,36 @@ it('缺少专用解释器时不降级到系统 Python；未显式启用时不启
   expect(await readdir(cwd)).toEqual(['scene.py'])
 })
 
-if (!available && !strict) console.warn('未验收：此主机缺少自由场景 Linux 隔离环境。')
+if (!available && !strict) console.warn('未验收：此主机缺少原生场景 Linux 隔离环境。')
 describe.skipIf(!available && !strict)('真实 Linux 隔离（严格模式不可跳过）', () => {
+  it('数值操作也隔离顶层代码，仅挂载报告，求值异常不泄露内容', async () => {
+    const s = await session()
+    const request = { action: 'measure', sceneClass: 'Demo', at: 1, duration: 2 } as const
+    const source = `import os, resource, socket
+assert os.getpid() == 1 and set(os.listdir('out')) == {'report.json'}
+assert resource.getrlimit(resource.RLIMIT_FSIZE) == (65536, 65536)
+try: socket.socket()
+except OSError: pass
+else: raise AssertionError
+${example}
+def measure(t):
+    if t == 0:
+        raise RuntimeError('private')
+    return {'physicalTime': t, 'conditions': 't > 0', 'method': 'identity', 'values': {'t': {'unit': 's', 'value': t}}}
+`
+    const cwd = await s.stage(source)
+    s.state.mode = 'read-only'
+    await expect(s.run(cwd, request)).rejects.toMatchObject({ code: 'read_only' })
+    s.state.mode = 'danger-full-access'
+    const out = await s.run(cwd, request)
+    expect(await readdir(out)).toEqual(['report.json'])
+    expect(JSON.parse(await readFile(join(out, 'report.json'), 'utf8')).measurement.values.t).toEqual({ unit: 's', value: 1 })
+    const failed = await s.run(await s.stage(source), { ...request, at: 0 })
+    const report = await readFile(join(failed, 'report.json'), 'utf8')
+    expect(JSON.parse(report).diagnostics).toEqual([{ code: 'measurement_failed' }])
+    expect(report).not.toContain('private')
+  }, 15000)
+
   it('支持显式选择的绝对 venv 路径', async () => {
     const s = await session()
     await symlink(environment, join(s.dir, 'custom venv'))

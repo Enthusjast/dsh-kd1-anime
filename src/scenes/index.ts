@@ -5,13 +5,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { PluginConfig } from '../config.js'
 import { Failure, invalid } from '../contracts.js'
-import { workerIdentity } from '../experiments/store.js'
 import { bounded, digest, directory, hasCode } from '../results/media.js'
+import { workerIdentity } from '../runtime/identity.js'
 import { workspace } from '../runtime/index.js'
-import { isolate } from '../runtime/isolation.js'
+import { isolate, isolationAvailable, isolationPlatform } from '../runtime/isolation.js'
 import { collectMedia, type Run } from './media.js'
 import { evidence, type SceneCall, type SceneRequest } from './protocol.js'
-import { batches, commit, describe, files, findSource, mediaBytes, numbers, sceneId, snapshot, sourceBytes,
+import { batchKey, batches, commit, describe, files, findSource, mediaBytes, numbers, sceneId, snapshot, sourceBytes,
   type Batch, type Snapshot, type Source } from './store.js'
 
 function result(cwd: string, experimentId: string, snap: Snapshot, batch: Batch, cached: boolean) {
@@ -20,14 +20,15 @@ function result(cwd: string, experimentId: string, snap: Snapshot, batch: Batch,
     action: batch.action, experimentId, revision: snap.number, ...snap.meta,
     snapshotPath: relative(cwd, join(snap.dir, 'scene.py')), batchId: batch.id,
     ...batch.options, ...evidence(batch.report), cached, artifacts,
-    provenance: batch.options.video ? 'decoded_video' : 'source_snapshot',
-    review: '布局和时间线为场景侧采样报告；仅媒体经过独立解码校验，不代表数学证明或视觉复核。',
+    provenance: batch.action === 'measure' ? 'scene_calculation' : batch.options.video ? 'decoded_video' : 'source_snapshot',
+    review: batch.action === 'measure' ? '场景计算值，未经独立验算，不代表数学证明。' :
+      '布局和时间线为场景侧采样报告；仅媒体经过独立解码校验，不代表数学证明或视觉复核。',
   }
 }
 
-async function matchingBatch(history: Batch[], key: string, snap: Snapshot) {
+async function matchingBatch(history: Batch[], action: Batch['action'], key: string, snap: Snapshot) {
   for (const item of history) {
-    if (item.key !== key || !item.artifacts.length) continue
+    if (item.action !== action || item.key !== key || (!item.artifacts.length && action !== 'measure')) continue
     try {
       for (const artifact of item.artifacts) await mediaBytes(snap, item, artifact)
       return item
@@ -41,12 +42,13 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
   const check = async () => {
     signal.throwIfAborted()
     if (await workspace(ctx, agent, signal) !== cwd) throw new Failure('permission_denied', '工作区已切换。')
+    if (!settings.pythonScenes) throw new Failure('execution_denied', '原生 Python 执行授权已撤销。')
     signal.throwIfAborted()
   }
   const inspect = args.action === 'inspect'
   const experimentId = inspect ? sceneId(args.source, args.sceneClass) : args.experimentId
   if (!experimentId.startsWith('scene_') || (inspect && args.experimentId && args.experimentId !== experimentId)) {
-    invalid('请使用与源码、入口和工作区匹配的自由场景 ID。')
+    invalid('请使用与源码、入口和工作区匹配的原生场景 ID。')
   }
   const identity = await workerIdentity(settings.python)
   const root = await directory(join(cwd, 'kd1-experiments'), inspect)
@@ -87,12 +89,26 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
     }
   }
   const history = current ? await batches(current) : []
-  if (!inspect && !history.some(batch => batch.action === 'inspect' && batch.artifacts.length)) {
-    invalid('修订没有有效分镜，请修正源码并重新 inspect。')
+  let options: Batch['options']
+  let duration: number | undefined
+  if (inspect) {
+    options = args.times ? { times: args.times } : {}
+  } else if (args.action === 'measure') {
+    const full = history.find(batch => batch.action === 'inspect' && batch.artifacts.length &&
+      batch.artifacts.every(item => item.kind === 'storyboard') && batch.report.sampledAt?.length &&
+      !batch.report.partial && batch.report.layout !== 'unchecked' && batch.report.duration)
+    duration = full?.report.duration
+    if (!duration) throw new Failure('inspection_required', '此修订缺少完整检查。请重新 inspect，省略 times 或加入 end。')
+    if (args.at > duration) throw new Failure('time_out_of_range', `场景计算时刻须在 0 到 ${duration} 秒之间。`)
+    options = { at: args.at, ...(args.quantities && { quantities: args.quantities }) }
+  } else {
+    if (!history.some(batch => batch.action === 'inspect' && batch.artifacts.length)) {
+      invalid('修订没有有效分镜，请修正源码并重新 inspect。')
+    }
+    options = { preset: args.preset ?? 'draft' }
   }
-  const options: Batch['options'] = inspect ? (args.times ? { times: args.times } : {}) : { preset: args.preset ?? 'draft' }
   let input = code
-  let request: SceneRequest = { action: args.action, sceneClass: meta.sceneClass, ...options,
+  let request: SceneRequest = { action: args.action, sceneClass: meta.sceneClass, ...options, duration,
     ...(assets.size && { assets: [...assets.keys()] }) }
   if (args.action === 'frame') {
     options.at = args.at
@@ -107,10 +123,11 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
       request = { action: 'decode', preset: options.preset, at: args.at }
     }
   }
-  const key = digest(JSON.stringify([meta.sha256, meta.sceneClass, meta.assets, identity, args.action, options]))
+  const key = batchKey(meta, args.action, options, duration)
   if (current) {
-    const hit = await matchingBatch(history, key, current)
+    const hit = await matchingBatch(history, args.action, key, current)
     if (hit) {
+      if (!await isolationAvailable(settings.python)) throw new Failure('execution_denied', '隔离环境不可用，仅可通过 describe 查询历史。')
       await check()
       return result(cwd, experimentId, current, hit, true)
     }
@@ -151,8 +168,8 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
 export async function scene(ctx: Context, agent: Agent, settings: PluginConfig, args: SceneCall, signal: AbortSignal) {
   try {
     if (args.action === 'describe') return await describe(await workspace(ctx, agent, signal, true), args)
-    if (!settings.pythonScenes) throw new Failure('execution_denied', '原生 Python 场景默认关闭，请使用声明式工具或只交付源码。')
-    const deadline = AbortSignal.timeout(settings.timeoutMs)
+    if (!settings.pythonScenes || !isolationPlatform()) throw new Failure('execution_denied', '未授权或平台不支持原生 Python 隔离执行。仅可查询历史或交付未运行的源码。')
+    const deadline = AbortSignal.timeout(args.action === 'measure' ? Math.min(settings.timeoutMs, 10000) : settings.timeoutMs)
     const revoked = new AbortController()
     const control = AbortSignal.any([signal, deadline, revoked.signal])
     const stop = agent.ctx.on('session/event', (session, event) => {

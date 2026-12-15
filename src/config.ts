@@ -6,7 +6,8 @@ import type { Config } from './contracts.js'
 
 export const root = fileURLToPath(new URL('../', import.meta.url))
 export const version: string = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
-export const environment = join(homedir(), '.local', 'share', 'dsh-kd1-anime', version)
+// This migration retains the package version but must not replace a running pre-migration worker.
+export const environment = join(homedir(), '.local', 'share', 'dsh-kd1-anime', `${version}-native`)
 
 export type PluginConfig = Config & { pythonScenes: boolean; sceneAssets: Record<string, string> }
 

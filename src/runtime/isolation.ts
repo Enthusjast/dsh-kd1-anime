@@ -14,16 +14,18 @@ const systemPython = '/usr/bin/python3'
 const flags = ['-I', '-B', '-S', launcher]
 const MiB = 1024 * 1024
 
-const supported = process.platform === 'linux' && process.arch === 'x64' && process.getuid?.() !== 0
-
-function denied() {
-  return new Failure('execution_denied', '无法建立自由场景隔离。请检查启用设置、Linux 用户命名空间、bubblewrap、seccomp 和专用 Python 环境。')
+export function isolationPlatform(): boolean {
+  return process.platform === 'linux' && process.arch === 'x64' && (process.getuid?.() ?? 0) !== 0
 }
 
-// Installation/CI probe only. It has no workspace, scene or request and still
+function denied() {
+  return new Failure('execution_denied', '无法建立原生场景隔离。请检查启用设置、Linux 用户命名空间、bubblewrap、seccomp 和专用 Python 环境。')
+}
+
+// Capability probe. It has no workspace, scene or request and still
 // has to enter the namespaces and install the resource and syscall limits.
 export async function isolationAvailable(python: string): Promise<boolean> {
-  if (!supported || !isAbsolute(python)) return false
+  if (!isolationPlatform() || !isAbsolute(python)) return false
   const { promise, resolve } = Promise.withResolvers<boolean>()
   execFile(systemPython, [...flags, python, 'probe'], {
     cwd: '/', env: {}, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 4096,
@@ -34,14 +36,14 @@ export async function isolationAvailable(python: string): Promise<boolean> {
 async function outputs(cwd: string, action: SceneRequest['action']) {
   const dir = join(cwd, 'out')
   if (await realpath(dir) !== dir) invalidMedia()
-  const media = action === 'inspect' ? /^sheet(?:-[2-6])?\.png$/ :
+  const media = action === 'measure' ? undefined : action === 'inspect' ? /^sheet(?:-[2-6])?\.png$/ :
     action === 'render' ? /^video\.mp4$/ : action === 'verify' ? /^poster\.png$/ : /^frame\.png$/
   let report = false
   for (const name of await readdir(dir)) {
     const file = join(dir, name)
     const info = await lstat(file)
     const max = name === 'report.json' ? 64 * 1024 : name === 'video.mp4' ? 32 * MiB : 16 * MiB
-    if ((name !== 'report.json' && !media.test(name)) || !info.isFile() || info.nlink !== 1 || info.size > max) invalidMedia()
+    if ((name !== 'report.json' && !media?.test(name)) || !info.isFile() || info.nlink !== 1 || info.size > max) invalidMedia()
     if (!info.size) await unlink(file)
     else if (name === 'report.json') report = true
   }
@@ -52,7 +54,7 @@ export async function isolate(
   ctx: Context, agent: Agent, signal: AbortSignal, config: Config, cwd: string, request: SceneRequest,
 ): Promise<void> {
   signal.throwIfAborted()
-  if (!('pythonScenes' in config) || config.pythonScenes !== true || !supported || !isAbsolute(config.python)) throw denied()
+  if (!('pythonScenes' in config) || config.pythonScenes !== true || !isolationPlatform() || !isAbsolute(config.python)) throw denied()
   const deadline = new AbortController()
   const control = AbortSignal.any([signal, deadline.signal])
   const timer = setTimeout(() => deadline.abort(new Failure('timeout', '场景处理超时，请缩短动画或减少采样。')), config.timeoutMs)

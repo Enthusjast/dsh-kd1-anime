@@ -1,6 +1,8 @@
 """One sandbox request. Media validation runs separately, with no scene mounted."""
 
 import json
+import math
+import re
 import sys
 from bisect import bisect_right
 from contextlib import nullcontext
@@ -8,6 +10,7 @@ from fractions import Fraction
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
+from types import FunctionType
 
 from PIL import Image
 
@@ -19,6 +22,8 @@ SHEET_SIZES = {(960, 568), (1928, 568), (1928, 1144), (1928, 1720)}
 FPS = 30
 MAX_FRAMES = 20 * FPS
 MAX_SAMPLES = 36
+MAX_QUANTITIES = 16
+QUANTITY = re.compile(r"[a-zA-Z_][a-zA-Z_0-9]{0,63}")
 
 
 class Rejected(Exception):
@@ -175,6 +180,62 @@ def _take(kind, request):
     return dict(result, layout="issues" if issues else "passed", checkedAt=sampled)
 
 
+def _finite(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _text(value, limit=256):
+    return isinstance(value, str) and len(value) <= limit and bool(value.strip())
+
+
+def _measurement(result, quantities):
+    if (not isinstance(result, dict) or result.keys() != {"physicalTime", "method", "conditions", "values"}
+            or not _finite(result["physicalTime"]) or not _text(result["method"]) or not _text(result["conditions"])):
+        raise Rejected("measurement_failed")
+    values = result["values"]
+    if not isinstance(values, dict) or not 1 <= len(values) <= MAX_QUANTITIES:
+        raise Rejected("measurement_failed")
+    # Validate the entire result before selecting names, including unrequested readings.
+    for name, reading in values.items():
+        if (not isinstance(name, str) or not QUANTITY.fullmatch(name)
+                or not isinstance(reading, dict) or not _text(reading.get("unit"), 32)):
+            raise Rejected("measurement_failed")
+        if "value" in reading:
+            if (reading.keys() - {"unit", "value", "error"} or not _finite(reading["value"])
+                    or ("error" in reading and not _text(reading["error"]))):
+                raise Rejected("measurement_failed")
+        elif reading.keys() != {"unit", "reason"} or not _text(reading["reason"]):
+            raise Rejected("measurement_failed")
+    if quantities is None:
+        return result
+    if any(name not in values for name in quantities):
+        raise Rejected("unknown_quantity")
+    return {**result, "values": {name: values[name] for name in quantities}}
+
+
+def _measure(request):
+    if (request.keys() - {"action", "sceneClass", "assets", "at", "duration", "quantities"}
+            or not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]{0,79}", request.get("sceneClass", ""))):
+        raise Rejected("measurement_failed")
+    at, duration = request.get("at"), request.get("duration")
+    if not _finite(at) or not _finite(duration) or not 0 < duration <= 20 or not 0 <= at <= duration:
+        raise Rejected("time_out_of_range")
+    names = request.get("quantities")
+    if "quantities" in request and (not isinstance(names, list) or not 1 <= len(names) <= MAX_QUANTITIES
+            or not all(isinstance(name, str) and QUANTITY.fullmatch(name) for name in names)
+            or len(set(names)) != len(names)):
+        raise Rejected("measurement_failed")
+
+    from manimgx.cli.scenes import load, pick
+
+    module = load(SOURCE)
+    pick(SOURCE, module, request["sceneClass"])
+    measure = vars(module).get("measure")
+    if not isinstance(measure, FunctionType) or measure.__module__ != module.__name__:
+        raise Rejected("missing_measure")
+    return _report(duration=duration, measurement=_measurement(measure(at), names))
+
+
 def _scene(request):
     from manimgx.cli.scenes import Mistake, load, pick
 
@@ -290,6 +351,8 @@ def _error(error, media):
 def process(request):
     action = request["action"]
     try:
+        if action == "measure":
+            return _measure(request)
         if action == "png":
             return _png()
         if action in {"verify", "decode"}:
@@ -297,6 +360,8 @@ def process(request):
         return _scene(request)
     except (Exception, SystemExit) as error:
         # Neither exception text nor stdout from the scene belongs in a report.
+        if action == "measure" and not isinstance(error, Rejected):
+            return _report(diagnostics=[{"code": "measurement_failed"}])
         return _error(error, action in {"verify", "decode", "png"})
 
 

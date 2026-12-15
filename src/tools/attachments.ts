@@ -4,14 +4,12 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type {} from '@deepseek-ai/dsh-llm'
-import { Failure, type Result } from '../contracts.js'
+import { Failure, type Preview } from '../contracts.js'
 import { hasCode, readImage } from '../results/media.js'
 
 type Delivery = { visualReview: string; image?: ImageAttachmentRef }
 
-export async function deliver(ctx: Context, agent: Agent, signal: AbortSignal, result: Result, nested: boolean): Promise<Delivery> {
-  if (result.output === 'data') return { visualReview: '纯数据探查，未绘图。' }
-  if (result.output === 'mp4') return { visualReview: '短片已保存，未逐帧视觉复核。' }
+export async function deliver(ctx: Context, agent: Agent, signal: AbortSignal, result: Preview, nested: boolean): Promise<Delivery> {
   if (nested) return { visualReview: '程序调用返回数据与文件路径，未进行视觉复核。' }
   const store = ctx.get('attachments')
   const llm = ctx.get('llm')

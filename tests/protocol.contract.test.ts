@@ -1,82 +1,131 @@
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { expect, it } from 'vitest'
-import { request, response } from '../src/protocol.js'
-import { verify } from '../src/results/media.js'
-import { publish } from '../src/experiments/store.js'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
+import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
+import { expect, it, onTestFinished } from 'vitest'
+import { config, root } from '../src/config.js'
+import { isolationAvailable } from '../src/runtime/isolation.js'
+import { scene } from '../src/scenes/index.js'
+import { parseCall, validateReport } from '../src/scenes/protocol.js'
 
-const example = JSON.parse(readFileSync('protocol/examples/probe.json', 'utf8'))
-const invalid = JSON.parse(readFileSync('protocol/examples/invalid.json', 'utf8'))
-  .map((patch: object) => ({ ...example, ...patch }))
-invalid.push(
-  { ...example, output: 'mp4' }, { ...example, atTime: 1 },
-  { ...example, scene: { ...example.scene, keyTimes: [1, 1] } },
-  { ...example, scene: { ...example.scene, keyTimes: [1, 11] } },
-  { ...example, operation: 'visualize', probe: undefined, output: 'data' },
-  { ...example, operation: 'compare', probe: undefined, base: example.parameters, output: 'data' },
-)
-const python = resolve('python/.venv/bin/python')
+const python = join(root, 'python/.venv/bin/python')
+const id = 'scene_' + 'a'.repeat(32)
+const call = { action: 'measure', experimentId: id, revision: 1, at: 1 }
+const speed = { unit: 'm/s', value: 3, error: '±0.01' }
+const period = { unit: 's', reason: '无周期' }
+const measurement = { physicalTime: 0.5, conditions: 't ≥ 0', method: '匀速', values: { speed, period } }
+const report = { measurement, duration: 2, layout: 'unchecked', checkedAt: [], diagnostics: [], timeline: [] }
 
-it('rejects malformed requests on both sides, including non-finite and oversized input', () => {
-  for (const input of [...invalid, { ...example, probe: { ...example.probe, at: Infinity } }]) {
-    expect(() => request(input)).toThrow()
-  }
-  const raw = invalid.map((s: unknown) => JSON.stringify(s)).concat(['{', ' '.repeat(65537), JSON.stringify(example).replace('"at":0', '"at":1e999')])
-  for (const input of raw) {
-    const p = spawnSync(python, ['-I', '-m', 'dsh_kd1_anime'], { input, encoding: 'utf8' })
-    expect(p.status, p.stderr).toBe(2)
-    expect(p.stdout).toBe('')
-    expect(p.stderr).toContain('invalid_request')
-  }
-}, 15000)
-
-it('accepts file-free probe data only when requested and validates effective values', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'kd1-data-'))
-  try {
-    const input = request({ ...example, output: 'data' })
-    const p = spawnSync(python, ['-I', '-m', 'dsh_kd1_anime'], {
-      cwd: dir, encoding: 'utf8', input: JSON.stringify(input),
-    })
-    expect(p.status, p.stderr).toBe(0)
-    const result = response(p.stdout, input)
-    expect(result).toMatchObject({ output: 'data', artifacts: [], effectiveParameters: { budget: 120, people: 0 } })
-    expect(readdirSync(dir)).toEqual([])
-    expect(() => response(p.stdout, request(example))).toThrow()
-    for (const change of [{ output: 'png' }, { effectiveParameters: undefined }, { effectiveParameters: example.parameters }]) {
-      expect(() => response(JSON.stringify({ ...result, ...change }), input)).toThrow()
-    }
-  } finally { rmSync(dir, { recursive: true }) }
+it('accepts only named quantities and bounded instants on an existing revision', () => {
+  expect(parseCall(call)).toEqual(call)
+  expect(parseCall({ ...call, quantities: ['speed', 'period'], at: 0 })).toMatchObject({ at: 0 })
+  for (const patch of [
+    { revision: 0 }, { revision: undefined }, { experimentId: undefined }, { source: 'test.py' }, { sceneClass: 'D' },
+    { function: 'solve' }, { code: 'x' }, { expression: '1' }, { duration: 2 }, { times: [1] }, { preset: 'draft' },
+    { background: false }, { at: 'end' }, { at: undefined }, { at: Infinity }, { at: NaN }, { at: -1 }, { at: 20.001 },
+    { quantities: [] }, { quantities: ['a', 'a'] }, { quantities: ['a()'] }, { quantities: ['a'.repeat(65)] },
+    { quantities: Array.from({ length: 17 }, (_, i) => `q${i}`) }, { action: 'frame', quantities: ['speed'] },
+  ]) expect(() => parseCall({ ...call, ...patch })).toThrow()
 })
 
-it('renders a real probe in isolation, then rejects tampered responses and files', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'kd1-contract-'))
-  try {
-    writeFileSync(join(dir, 'dsh_kd1_anime.py'), 'raise RuntimeError("must not be imported")')
-    const input = request(example)
-    const p = spawnSync(python, ['-I', '-m', 'dsh_kd1_anime'], {
-      cwd: dir, env: { ...process.env, PYTHONPATH: dir }, encoding: 'utf8', input: JSON.stringify(input),
-    })
-    expect(p.status, p.stderr).toBe(0)
-    const result = response(p.stdout, input)
-    expect(result.observations).toMatchObject([{ name: 'share', status: 'undefined' }, { name: 'total', status: 'approximate', value: 120 }])
-    const media = result.artifacts[0]!
-    expect(media.checkedAt).toEqual([0])
-    expect(() => response(p.stdout, request({ ...example, output: 'data' }))).toThrow()
-    const path = join(dir, media.path)
-    await verify(path, media)
-    for (const change of [
-      { requestId: 'different' }, { protocolVersion: 1 }, { script: 'untrusted' }, { observations: [] },
-      { observations: [{ ...result.observations[0], value: 0 }, result.observations[1]] },
-      { artifacts: [{ ...media, path: '../result.png' }] }, { artifacts: [{ ...media, bytes: 0 }] },
-      { artifacts: [] }, { artifacts: [{ ...media, checkedAt: [1] }] }, { effectiveParameters: example.parameters },
-    ]) expect(() => response(JSON.stringify({ ...result, ...change }), input)).toThrow()
-    expect(() => response(p.stdout + '{}', input)).toThrow()
-    const cache = mkdtempSync(join(dir, 'cache-'))
-    symlinkSync(path, join(cache, media.sha256 + '.png'))
-    await expect(publish(cache, 'uncached', input, dir, result)).rejects.toMatchObject({ code: 'unsafe_path' })
-    writeFileSync(path, '')
-    await expect(verify(path, media)).rejects.toMatchObject({ code: 'invalid_file' })
-  } finally { rmSync(dir, { recursive: true }) }
+it('validates numerical evidence separately from visual reports, even if the worker forges output', () => {
+  const control = { action: 'measure' as const, at: 1, duration: 2, quantities: ['speed', 'period'] }
+  expect(validateReport(report, control).measurement).toEqual(measurement)
+  expect(() => validateReport(report, { action: 'inspect' })).toThrow()
+  expect(() => validateReport(report, { ...control, quantities: ['speed'] })).toThrow()
+  expect(() => validateReport(report, { ...control, quantities: ['speed', 'constructor'] })).toThrow()
+  for (const patch of [
+    { duration: 1 }, { fps: 30 }, { actualTime: 1 }, { partial: true }, { timeline: [1] }, { checkedAt: [1] },
+    { layout: 'passed' }, { diagnostics: [{ code: 'measurement_failed' }] }, { measurement: undefined },
+  ]) expect(() => validateReport({ ...report, ...patch }, control)).toThrow()
+  const invalid = [
+    { method: '  ' }, { conditions: '\n' }, { method: 'x'.repeat(257) }, { physicalTime: Infinity }, { physicalTime: false },
+    { extra: [] }, { values: {} }, { values: { 'bad.name': speed } }, { values: { speed: 3 } },
+    { values: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`q${i}`, speed])) },
+    ...[{}, { value: NaN }, { ...speed, value: Infinity }, { ...speed, unit: '' }, { ...speed, value: true },
+      { ...speed, unit: 'm'.repeat(33) }, { ...speed, reason: '无定义' }, { ...speed, error: '' }, { ...period, error: 'x' },
+      { ...period, reason: ' ' }, { ...period, formula: 'x' }].map(reading => ({ values: { speed: reading } })),
+  ]
+  for (const patch of invalid) {
+    expect(() => validateReport({ ...report, measurement: { ...measurement, ...patch } },
+      { ...control, quantities: undefined })).toThrow()
+  }
+})
+
+const available = await isolationAvailable(python)
+if (!available && process.env.KD1_REQUIRE_ISOLATION !== '1') console.warn('未验收：此主机缺少原生场景 Linux 隔离环境。')
+it.skipIf(!available && process.env.KD1_REQUIRE_ISOLATION !== '1')('measures only a fully inspected immutable snapshot, without instantiating or rendering it', async () => {
+  const ctx = new Context()
+  const processes = await ctx.plugin(LocalSubprocessRuntime)
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'kd1-contract-')))
+  onTestFinished(async () => {
+    await processes.dispose()
+    await rm(cwd, { recursive: true, force: true })
+  })
+  let mode: SandboxMode = 'danger-full-access'
+  ctx.provide('workingDirectory', { host: () => undefined, ensure: async () => cwd })
+  ctx.provide('sandboxPolicy', { resolve: () => ({ workspaceRoot: cwd, mode }) })
+  const agent = { session: { id: 'contract' }, ctx } as Agent
+  const settings = config({ python, pythonScenes: true })
+  const run = (input: unknown) => scene(ctx, agent, settings, parseCall(input), new AbortController().signal)
+  const inspect = { action: 'inspect', source: 'lesson.py', sceneClass: 'Demo' }
+  const source = join(cwd, inspect.source)
+  const code = `from manimgx import Scene, Dot
+from pathlib import Path
+class Demo(Scene):
+    def __init__(self):
+        assert Path('out/sheet.png').exists()
+        super().__init__()
+    def construct(self):
+        self.add(Dot())
+        self.wait(2)
+`
+  await writeFile(source, code + `
+def measure(t):
+    assert {p.name for p in Path('out').iterdir()} == {'report.json'}
+    return {'physicalTime': t / 2, 'conditions': 't ≥ 0', 'method': '匀速', 'values': {
+        'speed': {'value': 3 * t, 'unit': 'm/s', 'error': '±0.01'},
+        'period': {'reason': '无周期', 'unit': 's'}}}
+`)
+  const partial = await run({ ...inspect, times: [0] })
+  const { experimentId, revision } = partial
+  const measure = { ...call, experimentId, revision }
+  await expect(run(measure)).rejects.toMatchObject({ code: 'inspection_required' })
+  const complete = await run({ ...inspect, times: [0, 'end'] })
+  expect(complete).toMatchObject({ revision, partial: false, status: 'ok' })
+  await writeFile(source, code)
+  await expect(run({ ...measure, at: 3 })).rejects.toMatchObject({ code: 'time_out_of_range' })
+  await expect(run({ ...measure, quantities: ['unknown'] })).rejects.toMatchObject({ code: 'unknown_quantity' })
+  const first = await run(measure)
+  expect(first).toMatchObject({ action: 'measure', revision, at: 1, cached: false, provenance: 'scene_calculation', measurement, artifacts: [] })
+  if (first.action !== 'measure') throw new Error('expected a numerical batch')
+  const folder = join(cwd, 'kd1-experiments', experimentId, String(revision), 'results', first.batchId)
+  expect(await readdir(folder)).toEqual(['batch.json'])
+  expect(await run(measure)).toMatchObject({ cached: true, batchId: first.batchId, measurement })
+  const selected = await run({ ...measure, quantities: ['period'] })
+  if (selected.action !== 'measure') throw new Error('expected a selected numerical batch')
+  expect(selected.measurement?.values).toEqual({ period })
+  expect(await run({ ...measure, at: 0.015 })).toMatchObject({ cached: false, measurement: { physicalTime: 0.0075 } })
+  const revised = await run({ ...inspect, baseRevision: revision })
+  expect(revised).toMatchObject({ experimentId, revision: revision + 1, baseRevision: revision })
+  await expect(run({ ...measure, revision: revised.revision })).rejects.toMatchObject({ code: 'missing_measure' })
+  expect(await run(measure)).toMatchObject({ revision, cached: true, measurement })
+  mode = 'read-only'
+  await expect(run(measure)).rejects.toMatchObject({ code: 'read_only' })
+  settings.pythonScenes = false
+  await expect(run(measure)).rejects.toMatchObject({ code: 'execution_denied' })
+  const history = await run({ action: 'describe', experimentId, revision })
+  expect(history).toMatchObject({ totalResults: 5, results: expect.arrayContaining([
+    expect.objectContaining({ id: first.batchId, measurement, provenance: 'scene_calculation' }),
+  ]) })
+  expect(await readFile(source, 'utf8')).toBe(code)
+  mode = 'danger-full-access'
+  settings.pythonScenes = true
+  const saved = join(cwd, first.snapshotPath)
+  await rm(saved)
+  await writeFile(saved, code)
+  await expect(run(measure)).rejects.toMatchObject({ code: 'invalid_revision' })
 }, 30000)

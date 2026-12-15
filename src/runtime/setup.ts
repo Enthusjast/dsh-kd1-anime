@@ -13,9 +13,8 @@ const project = join(root, 'python')
 const python = config().python
 const check = `import sys, importlib.metadata as md
 assert sys.version_info[:2] == (3, 13) and md.version('dsh-kd1-anime') == '${version}'
-import dsh_kd1_anime.__main__, dsh_kd1_anime.native, dsh_kd1_anime.diagnostics, manimgx, numpy, PIL, fastjsonschema, av
-from dsh_kd1_anime.__main__ import validator
-assert validator('request')({'protocolVersion':2,'requestId':'check','operation':'probe','topic':'check','scene':{'elements':[{'type':'point','x':0,'y':0}]},'parameters':{},'output':'data','probe':{'axis':'t','at':0}})`
+from dsh_kd1_anime.doctor import check_installation
+check_installation()`
 
 // Installation is plugin maintenance, never a command supplied by a workspace or a model.
 function installationEnv() {

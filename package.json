@@ -14,8 +14,6 @@
   "files": [
     "dist",
     "cordis.patch.yml",
-    "skills",
-    "protocol/v2",
     "protocol/scenes",
     "python/pyproject.toml",
     "python/uv.lock",
@@ -32,7 +30,7 @@
   },
   "packageManager": "pnpm@11.29.1",
   "scripts": {
-    "build": "tsc",
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test:unit": "vitest run .unit.test.ts",
     "test:contract": "vitest run .contract.test.ts",

@@ -4,11 +4,38 @@
     "time": {"type": "number", "minimum": 0, "maximum": 20},
     "moment": {"anyOf": [{"$ref": "#/definitions/time"}, {"const": "end"}]},
     "revision": {"type": "integer", "minimum": 1, "maximum": 999999999},
-    "id": {"type": "string", "pattern": "^(exp_[a-f0-9-]{36}|scene_[a-f0-9]{32})$"},
+    "id": {"type": "string", "pattern": "^scene_[a-f0-9]{32}$"},
+    "quantity": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z_0-9]{0,63}$"},
+    "explanation": {"type": "string", "pattern": "\\S", "maxLength": 256},
+    "reading": {
+      "type": "object", "additionalProperties": false, "required": ["unit"],
+      "properties": {
+        "unit": {"type": "string", "pattern": "\\S", "maxLength": 32},
+        "value": {"type": "number"},
+        "error": {"$ref": "#/definitions/explanation"},
+        "reason": {"$ref": "#/definitions/explanation"}
+      },
+      "oneOf": [
+        {"required": ["value"], "properties": {"reason": false}},
+        {"required": ["reason"], "properties": {"value": false, "error": false}}
+      ]
+    },
+    "measurement": {
+      "type": "object", "additionalProperties": false, "required": ["physicalTime", "method", "conditions", "values"],
+      "properties": {
+        "physicalTime": {"type": "number"},
+        "method": {"$ref": "#/definitions/explanation"},
+        "conditions": {"$ref": "#/definitions/explanation"},
+        "values": {
+          "type": "object", "minProperties": 1, "maxProperties": 16,
+          "propertyNames": {"$ref": "#/definitions/quantity"}, "additionalProperties": {"$ref": "#/definitions/reading"}
+        }
+      }
+    },
     "call": {
       "type": "object", "additionalProperties": false, "required": ["action"],
       "properties": {
-        "action": {"enum": ["inspect", "frame", "render", "describe"]},
+        "action": {"enum": ["inspect", "frame", "render", "describe", "measure"]},
         "experimentId": {"$ref": "#/definitions/id"},
         "revision": {"$ref": "#/definitions/revision"},
         "baseRevision": {"$ref": "#/definitions/revision"},
@@ -17,20 +44,31 @@
         "assets": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}\\.(png|jpg|csv|json)$"}},
         "times": {"type": "array", "items": {"$ref": "#/definitions/moment"}, "minItems": 1, "maxItems": 36, "uniqueItems": true},
         "at": {"$ref": "#/definitions/moment"},
+        "quantities": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/definitions/quantity"}},
         "preset": {"enum": ["draft", "final"]},
         "background": {"type": "boolean"}
       },
       "oneOf": [
-        {"required": ["source", "sceneClass"], "properties": {"action": {"const": "inspect"}, "revision": false, "at": false, "preset": false, "background": false}},
-        {"required": ["experimentId", "revision", "at"], "properties": {"action": {"const": "frame"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "background": false}},
-        {"required": ["experimentId", "revision"], "properties": {"action": {"const": "render"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "at": false}},
-        {"required": ["experimentId"], "properties": {"action": {"const": "describe"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "at": false, "preset": false, "background": false}}
+        {"required": ["source", "sceneClass"], "properties": {"action": {"const": "inspect"}, "revision": false, "at": false, "preset": false, "background": false, "quantities": false}},
+        {"required": ["experimentId", "revision", "at"], "properties": {"action": {"const": "frame"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "background": false, "quantities": false}},
+        {"required": ["experimentId", "revision"], "properties": {"action": {"const": "render"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "at": false, "quantities": false}},
+        {"required": ["experimentId"], "properties": {"action": {"const": "describe"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "at": false, "preset": false, "background": false, "quantities": false}},
+        {"required": ["experimentId", "revision", "at"], "properties": {"action": {"const": "measure"}, "at": {"$ref": "#/definitions/time"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "preset": false, "background": false}}
       ]
     },
     "report": {
       "type": "object", "additionalProperties": false,
       "required": ["layout", "checkedAt", "timeline", "diagnostics"],
+      "if": {"required": ["measurement"]},
+      "then": {
+        "required": ["duration"],
+        "properties": {
+          "layout": {"const": "unchecked"}, "checkedAt": {"maxItems": 0}, "timeline": {"maxItems": 0}, "diagnostics": {"maxItems": 0},
+          "sampledAt": false, "actualTime": false, "fps": false, "width": false, "height": false, "partial": false
+        }
+      },
       "properties": {
+        "measurement": {"$ref": "#/definitions/measurement"},
         "layout": {"enum": ["passed", "issues", "skipped_3d", "unchecked"]},
         "checkedAt": {"type": "array", "items": {"$ref": "#/definitions/time"}, "maxItems": 36},
         "timeline": {"type": "array", "items": {"$ref": "#/definitions/time"}, "maxItems": 256},
@@ -46,7 +84,7 @@
           "items": {
             "type": "object", "additionalProperties": false, "required": ["code"],
             "properties": {
-              "code": {"enum": ["syntax_error", "unsupported_api", "layout_overlap", "out_of_frame", "small_text", "layout_issue", "time_out_of_range", "dependency_missing", "runtime_error", "missing_scene", "sample_limit", "duration_limit", "invalid_media"]},
+              "code": {"enum": ["syntax_error", "unsupported_api", "layout_overlap", "out_of_frame", "small_text", "layout_issue", "time_out_of_range", "dependency_missing", "runtime_error", "missing_scene", "sample_limit", "duration_limit", "invalid_media", "missing_measure", "measurement_failed", "unknown_quantity"]},
               "time": {"$ref": "#/definitions/time"},
               "sourceLine": {"type": "integer", "minimum": 1, "maximum": 131072}
             }

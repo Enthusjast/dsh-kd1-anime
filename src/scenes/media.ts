@@ -8,10 +8,10 @@ import type { Artifact } from './store.js'
 
 export type Run = (request: SceneRequest, input: Buffer) => Promise<string>
 
-export async function reportFrom(out: string) {
+async function reportFrom(out: string, request?: SceneRequest) {
   try {
     const report = await bounded(join(out, 'report.json'), 65536)
-    return validateReport(JSON.parse(report.toString('utf8')))
+    return validateReport(JSON.parse(report.toString('utf8')), request)
   } catch (error) {
     if (error instanceof SyntaxError || hasCode(error, 'ENOENT', 'invalid_file')) invalidMedia()
     throw error
@@ -38,8 +38,9 @@ const correctable = ['layout_overlap', 'small_text', 'layout_issue', 'out_of_fra
 // The scene's report is only advisory. Decode untrusted bytes in a new sandbox that cannot import the scene.
 export async function collectMedia(run: Run, dir: string, request: SceneRequest, input: Buffer) {
   const out = await run(request, input)
-  const report = await reportFrom(out)
+  const report = await reportFrom(out, request)
   const artifacts: Artifact[] = []
+  if (request.action === 'measure') return { report, artifacts }
   if (report.diagnostics.some(d => d.code === 'invalid_media')) invalidMedia()
   if (report.diagnostics.some(d => d.code === 'dependency_missing')) {
     throw new Failure('dependency_missing', '隔离环境缺少依赖，请使用已安装的模块并核对 Python 环境。')

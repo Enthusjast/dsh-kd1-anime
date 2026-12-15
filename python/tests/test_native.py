@@ -21,6 +21,42 @@ def attempt(tmp_path, monkeypatch):
     Path("out").mkdir()
 
 
+def test_measurement_rejects_malformed_controls_before_loading_any_scene():
+    request = {"action": "measure", "sceneClass": "Example", "at": 1, "duration": 2}
+    for patch in [{"at": at} for at in (-1, 3, "end", True, None, float("nan"), float("inf"))] + [
+        {"duration": 21}, {"duration": None}, {"duration": 0},
+    ]:
+        assert native.process({**request, **patch})["diagnostics"] == [{"code": "time_out_of_range"}]
+    for patch in [{"quantities": names} for names in ([], None, ["x", "x"], ["f()"], [0], ["x" * 65],
+                                                       [f"x{i}" for i in range(17)])] + [
+        {"function": "other"}, {"expression": "sin(t)"}, {"sceneClass": "bad.name"}, {"times": [0]},
+    ]:
+        assert native.process({**request, **patch})["diagnostics"] == [{"code": "measurement_failed"}]
+
+
+def test_measurement_validates_even_unselected_readings_and_preserves_undefined_values():
+    total = {"value": 120, "unit": "元", "error": "±1 元"}
+    share = {"reason": "人数为零", "unit": "元/人"}
+    result = {"physicalTime": -1, "method": "平均分配", "conditions": "人数非负", "values": {"total": total, "share": share}}
+    assert native._measurement(result, ["share"]) == {**result, "values": {"share": share}}
+    assert native._measurement(result, None) == result
+    with pytest.raises(native.Rejected) as caught:
+        native._measurement(result, ["missing"])
+    assert caught.value.code == "unknown_quantity"
+    for patch in [
+        {"physicalTime": False}, {"physicalTime": float("inf")}, {"method": " "}, {"conditions": "严" * 257},
+        {"values": {}}, {"values": {"bad-name": total}}, {"extra": 0}, {"values": {f"q{i}": total for i in range(17)}},
+        *({"values": {"share": share, "total": invalid}} for invalid in (
+            {"unit": "元"}, {"value": 1}, {**total, "error": ""}, {**total, "unit": "平" * 33},
+            {**total, "value": True}, {**total, "value": float("nan")}, {**total, "value": float("inf")},
+            {**total, "label": "x"}, {**share, "value": 0}, {**share, "reason": ""}, {**share, "error": "±1"},
+        )),
+    ]:
+        with pytest.raises(native.Rejected) as caught:
+            native._measurement({**result, **patch}, ["share"])
+        assert caught.value.code == "measurement_failed"
+
+
 class Crossing(m.Scene):
     def construct(self):
         label = m.Text("ABC").shift(2 * m.LEFT)

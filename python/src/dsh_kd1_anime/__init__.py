@@ -1,1 +1,1 @@
-"""Local, single-request numerical visualizations."""
+"""Isolated native ManimGX lessons and measurements."""

@@ -52,11 +52,11 @@ describe('数理实验队列', () => {
     const failed = renderJob(queue, async () => { throw new HarnessError('缺少本地依赖', 'missing_dependency') })
     await expect(failed.done).resolves.toEqual({ status: 'failed', detail: 'missing_dependency: 缺少本地依赖' })
     const job = renderJob(queue, async () => ({
-      experimentId: 'exp_one', revision: 3, path: '/tmp/result.mp4', output: 'mp4', bytes: 123, sha256: 'a'.repeat(64),
+      experimentId: 'scene_one', revision: 3, path: '/tmp/result.mp4', output: 'mp4', bytes: 123, sha256: 'a'.repeat(64),
     }))
     job.cancel('提交后取消')
     const outcome = await job.done
     expect(outcome.status).toBe('completed')
-    expect(JSON.parse(outcome.result!)).toMatchObject({ experimentId: 'exp_one', revision: 3, path: '/tmp/result.mp4' })
+    expect(JSON.parse(outcome.result!)).toMatchObject({ experimentId: 'scene_one', revision: 3, path: '/tmp/result.mp4' })
   })
 })

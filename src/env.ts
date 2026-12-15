@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { config } from './config.js'
 import { PythonSetup } from './runtime/setup.js'
+import { isolationAvailable, isolationPlatform } from './runtime/isolation.js'
 
 function invoke(file: string, args: string[], cwd: string) {
   const result = spawnSync(file, args, {
@@ -16,7 +17,10 @@ function invoke(file: string, args: string[], cwd: string) {
 }
 
 const [, , command, target] = process.argv
-if (command === 'setup') {
+if (command === 'setup' && !isolationPlatform()) {
+  console.error('此平台不支持原生场景隔离，未安装绘图环境。仍可直接讲解、编写源码和查询历史。')
+  process.exitCode = 1
+} else if (command === 'setup') {
   try {
     await new PythonSetup().start()
     console.log('绘图环境已就绪：' + config().python)
@@ -30,7 +34,7 @@ if (command === 'setup') {
   try {
     const checks = [
       ['Python 3.13 / 3.14', ['-c', 'import sys; print(sys.version); sys.exit(sys.version_info[:2] not in [(3,13),(3,14)])']],
-      ['工作进程及依赖', ['-c', 'import dsh_kd1_anime, manimgx, numpy, PIL, fastjsonschema, av']],
+      ['工作进程及依赖', ['-m', 'dsh_kd1_anime.doctor', 'install']],
       ['中文与公式静图', ['-m', 'dsh_kd1_anime.doctor', 'png']],
       ['短视频编码', ['-m', 'dsh_kd1_anime.doctor', 'mp4']],
     ] as const
@@ -42,19 +46,11 @@ if (command === 'setup') {
         break
       }
     }
-    if (spawnSync('ffmpeg', ['-version']).status !== 0) console.log('未安装 FFmpeg CLI，仅扩展媒体功能不可用。')
+    const ready = await isolationAvailable(python)
+    console.log('用户场景隔离：' + (ready ? '可用，仍需 profile 显式启用 pythonScenes 和本地写入授权。' : '不可用，禁止执行用户源码。'))
+    if (!ready) process.exitCode = 1
   } finally { rmSync(cwd, { recursive: true, force: true }) }
-} else if (command === 'clear-cache' && target) {
-  const artifacts = join(realpathSync(target), 'kd1-experiments', 'artifacts')
-  if (realpathSync(artifacts) !== artifacts) throw new Error('拒绝清理通过链接指向的产物目录。')
-  let count = 0
-  for (const entry of readdirSync(artifacts, { withFileTypes: true })) {
-    if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) continue
-    unlinkSync(join(artifacts, entry.name))
-    count++
-  }
-  console.log(`已清除 ${count} 条复用索引。修订和媒体文件已保留。`)
 } else {
-  console.error('kd1-env setup | doctor [绝对路径/python] | clear-cache 工作区')
+  console.error('kd1-env setup | doctor [绝对路径/python]')
   process.exitCode = 2
 }

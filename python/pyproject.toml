@@ -1,18 +1,17 @@
 [project]
 name = "dsh-kd1-anime"
 version = "0.2.1"
-description = "Declarative learning diagrams and animations for dsh"
+description = "Isolated ManimGX scenes and snapshot measurements for dsh"
 requires-python = ">=3.13,<3.15"
 dependencies = [
   "manimgx==0.1.1",
   "numpy>=2.4.3,<3",
   "pillow>=12.2,<14",
-  "fastjsonschema>=2.21,<3",
   "av>=18,<20",
 ]
 
 [dependency-groups]
-dev = ["pytest>=9,<10"]
+dev = ["pytest>=9,<10", "fastjsonschema>=2.21,<3"]
 
 [build-system]
 requires = ["hatchling==1.29.0"]
@@ -20,9 +19,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/dsh_kd1_anime"]
-
-[tool.hatch.build.targets.wheel.force-include]
-"../protocol/v2" = "dsh_kd1_anime/protocol"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

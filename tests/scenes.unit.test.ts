@@ -6,7 +6,15 @@ import { expect, it, onTestFinished } from 'vitest'
 import { config } from '../src/config.js'
 import { digest } from '../src/results/media.js'
 import { parseCall, validateReport } from '../src/scenes/protocol.js'
-import { batches, commit, numbers, sceneId, snapshot, sourceBytes, type Batch, type Source } from '../src/scenes/store.js'
+import { batches, commit, describe, numbers, sceneId, snapshot, sourceBytes, type Batch, type Source } from '../src/scenes/store.js'
+
+it('directs legacy experiment IDs to migration before touching any workspace files', async () => {
+  const experimentId = 'exp_' + randomUUID()
+  const args = { action: 'describe', experimentId } as const
+  expect(() => parseCall(args)).toThrow(expect.objectContaining({ code: 'legacy_experiment' }))
+  expect(() => parseCall({ ...args, action: 'measure', revision: 1, at: 0 })).toThrow(/重写 Python/)
+  await expect(describe(join(tmpdir(), randomUUID()), args)).rejects.toMatchObject({ code: 'legacy_experiment' })
+})
 
 it('rejects untrusted commands, paths, optional-field smuggling and invented layout success', () => {
   const source = 'kd1-lessons/几何/scene.py'

@@ -14,7 +14,6 @@ import Subprocess from '@deepseek-ai/dsh-subprocess-local'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { expect, it, onTestFinished } from 'vitest'
 import * as plugin from '../src/index.js'
-import { execute } from '../src/experiments/index.js'
 import { config } from '../src/config.js'
 import { isolationAvailable } from '../src/runtime/isolation.js'
 import { digest } from '../src/results/media.js'
@@ -57,145 +56,59 @@ async function setup(pythonScenes = false, sceneAssets: Record<string, string> =
   return { ctx, agent, dir, loop, fiber, invoke, root: join(dir, 'kd1-experiments') }
 }
 
-function obs(r: Record<string, any>, name: string) {
-  return r.observations.find((o: { name: string }) => o.name === name)
-}
-
-it('keeps immutable versions across follow-ups, concurrent branches and plugin reload', async () => {
-  const { invoke, ctx, agent, fiber, dir, root, loop } = await setup()
-  expect((await ctx.skills.get('dsh-kd1-anime'))?.content).toContain('kd1_probe')
-  const lesson = {
-    topic: '音频采样与文件大小', parameters: { rate: 48, seconds: 2, channels: 1 },
-    scene: {
-      elements: [{ type: 'text', x: 6, y: 4, label: '{rate} kHz × {seconds} s' },
-        { type: 'box', x: 6, y: 2, width: 'rate / 10', height: 1, label: '{channels} 声道' }],
-      readings: [{ name: 'samples', expr: 'rate * 1000 * seconds * channels', unit: '个' },
-        { name: 'interval', expr: '1 / rate', unit: 'ms' }],
-    },
-  }
-  const first = await invoke('visualize', lesson)
-  const { experimentId } = first
-  expect(first.path).toMatch(new RegExp('^' + root + '/artifacts/[a-f0-9]{64}\\.png$'))
-  expect(obs(first, 'samples').value).toBe(96000)
-  expect(first.visualReview).toContain('未进行视觉复核')
-  expect(await invoke('scene', { action: 'describe', experimentId })).toMatchObject({
-    protocol: 'v2', revision: 1, parameters: lesson.parameters, readings: ['samples', 'interval'], axes: ['t', 'rate', 'seconds', 'channels'],
-  })
-  await expect(invoke('scene', { action: 'inspect', source: 'scene.py', sceneClass: 'Demo' })).rejects.toThrow(/execution_denied|原生场景执行未启用/)
-  const repeat = await invoke('visualize', { ...lesson, parameters: { channels: 1, seconds: 2, rate: 48 } })
-  expect(repeat).toMatchObject({ path: first.path, cached: true })
-  const stereo = await invoke('compare', { experimentId, baseRevision: 1, changes: { channels: 2 } })
-  expect(obs(stereo, 'samples').value).toBe(192000)
-  const slower = await invoke('compare', { experimentId, baseRevision: 2, changes: { rate: 24 } })
-  expect(obs(slower, 'samples').value).toBe(96000)
-  expect(slower.fixed).toEqual({ seconds: 2, channels: 2 })
-  const zero = await invoke('probe', { experimentId, revision: 3, axis: 'rate', at: 0, quantities: ['interval', 'samples'] })
-  expect(zero.observations).toMatchObject([{ status: 'undefined' }, { value: 0 }])
-  expect(zero.parameters.rate).toBe(24)
-  expect(zero.effectiveParameters).toEqual({ rate: 0, channels: 2, seconds: 2 })
-  expect(await invoke('probe', { experimentId, revision: 3, axis: 't', at: 0, output: 'data' }))
-    .toMatchObject({ parameters: { rate: 24 }, effectiveParameters: { rate: 24 } })
+it('registers only kd1_scene and permits history but never scene execution by default', async () => {
+  const { ctx, invoke, fiber, root } = await setup()
+  expect((await ctx.skills.get('dsh-kd1-anime'))?.content).toContain('kd1_scene')
+  for (const name of ['kd1_visualize', 'kd1_compare', 'kd1_probe']) expect(ctx.tools.get(name)).toBeUndefined()
+  expect(ctx.tools.get('kd1_scene')).toBeDefined()
+  const experimentId = 'exp_7bd032e9-9ecc-4e24-854a-3a13aa94f7fc'
+  await mkdir(join(root, experimentId), { recursive: true })
+  const old = join(root, experimentId, '1')
+  await symlink('/nonexistent', old)
+  await expect(invoke('scene', { action: 'describe', experimentId })).rejects.toThrow(/legacy_experiment|旧版/)
+  for (const args of [
+    { action: 'inspect', source: 'lesson.py', sceneClass: 'Lesson' },
+    { action: 'measure', experimentId: 'scene_' + 'a'.repeat(32), revision: 1, at: 0 },
+  ]) await expect(invoke('scene', args)).rejects.toThrow(/execution_denied|未获授权/)
+  expect(await readdir(root)).toEqual([experimentId])
   await fiber.dispose()
-  expect(ctx.tools.get('kd1_visualize')).toBeUndefined()
+  expect(ctx.tools.get('kd1_scene')).toBeUndefined()
   expect(await ctx.skills.get('dsh-kd1-anime')).toBeUndefined()
-  await ctx.plugin(plugin, settings)
-  const [longer, shorter] = await Promise.all([{ seconds: 3 }, { seconds: 1 }].map(changes =>
-    execute(ctx, agent, AbortSignal.timeout(30000), settings, 'compare', { experimentId, baseRevision: 1, changes })))
-  expect([longer.revision, shorter.revision].sort()).toEqual([4, 5])
-  expect(obs(longer, 'samples').value).toBe(144000)
-  expect(obs(shorter, 'samples').value).toBe(48000)
-  const vision = await loop.create(randomUUID(), { provider: 'local', model: 'vision' }, { cwd: dir })
-  const attached = await invoke('visualize', lesson, vision)
-  expect(attached.image).toMatchObject({ mediaType: 'image/png', width: 1280, height: 720 })
-  await writeFile(first.path, 'broken')
-  expect(await invoke('visualize', lesson)).toMatchObject({ cached: false, sha256: first.sha256 })
-  await rm(first.path)
-  expect(await invoke('visualize', lesson)).toMatchObject({ cached: false })
-  await rm(first.path)
-  const target = join(dir, 'private')
-  await writeFile(target, 'untouched')
-  await symlink(target, first.path)
-  await expect(invoke('visualize', lesson)).rejects.toThrow(/unsafe_path|链接/)
-  expect(await readFile(target, 'utf8')).toBe('untouched')
-})
-
-it('compares the probed instant, keeps each revision’s time and caches data without images', async () => {
-  const { loop, dir, invoke, root } = await setup()
-  const vision = await loop.create(randomUUID(), { provider: 'local', model: 'vision' }, { cwd: dir })
-  const first = await invoke('visualize', {
-    topic: '网络延迟', parameters: { delay: 2 }, scene: {
-      time: 0, keyTimes: [.3, 1], elements: [{ type: 'point', x: 't/delay', y: 3 }],
-      readings: [{ name: 'progress', expr: '100*t/delay', unit: '%' }],
-    },
-  })
-  const { experimentId } = first
-  const probe = { experimentId, revision: 1, axis: 't', at: 1 }
-  const data = await invoke('probe', { ...probe, output: 'data' }, vision)
-  expect(data).toMatchObject({ output: 'data', time: 1, observations: [{ value: 50 }], cached: false })
-  for (const key of ['path', 'bytes', 'media', 'sha256', 'image']) expect(data).not.toHaveProperty(key)
-  expect(await invoke('probe', { ...probe, output: 'data' }, vision)).toMatchObject({ cached: true, observations: [{ value: 50 }] })
-  expect(await invoke('probe', probe, vision)).toMatchObject({ cached: false, image: { mediaType: 'image/png' } })
-  const compare = { experimentId, baseRevision: 1, changes: { delay: 4 } }
-  const next = await invoke('compare', { ...compare, atTime: 1 })
-  expect(next).toMatchObject({
-    revision: 2, time: 1, atTime: 1, baseObservations: [{ value: 50 }], observations: [{ value: 25 }],
-    differences: [{ value: -25 }], media: { checkedAt: [1] },
-  })
-  const saved = JSON.parse(await readFile(join(root, experimentId, '2', 'revision.json'), 'utf8'))
-  expect(saved.input).toMatchObject({ atTime: 1, scene: { time: 1, keyTimes: [.3, 1] } })
-  expect(await invoke('probe', { ...probe, revision: 2, axis: 'delay', at: 5, output: 'data' }))
-    .toMatchObject({ time: 1, parameters: { delay: 4 }, effectiveParameters: { delay: 5 }, observations: [{ value: 20 }] })
-  expect(await invoke('compare', compare)).toMatchObject({ time: 0, cached: false, baseObservations: [{ value: 0 }] })
-  await expect(invoke('compare', { ...compare, atTime: 4 })).rejects.toThrow(/数值/)
-})
-
-it('animates a user-authored narrative, kills during encoding and probes the intact base', async () => {
-  const { invoke, ctx, agent, root } = await setup()
-  const lesson = {
-    topic: '英语句子中的主谓宾', parameters: { subject: 'They' },
-    scene: {
-      duration: 10,
-      elements: [
-        { type: 'box', x: 2, y: 4, width: 3, height: 1, label: '{subject}' },
-        { type: 'box', x: 6, y: 4, width: 3, height: 1, color: 'gold', label: 'read' },
-        { type: 'box', x: 10, y: 4, width: 3, height: 1, label: 'books' },
-        { type: 'point', x: '2 + 0.8*t', y: 3, color: 'red' },
-        { type: 'text', x: 6, y: 1, label: '谁读？读什么？', start: 1 },
-      ],
-    },
-  }
-  const first = await invoke('visualize', lesson)
-  expect(first.observations).toEqual([])
-  const { experimentId } = first
-  const compare = (changes: object) => invoke('compare', { experimentId, baseRevision: 1, changes })
-  const changed = await compare({ subject: 'We' })
-  expect(changed.changes.subject).toEqual({ from: 'They', to: 'We' })
-  await expect(compare({ unrelated: 1 })).rejects.toThrow(/unrelated/)
-  await expect(compare({ subject: 0 })).rejects.toThrow(/类型/)
-  const attempts = join(root, 'attempts')
-  const events = watch(attempts, { recursive: true, signal: AbortSignal.timeout(30000) })
-  const encoding = (async () => {
-    for await (const event of events) if (event.filename?.endsWith('/.encoding')) return
-    throw new Error('No frame reached the encoder')
-  })()
-  const bg = await invoke('compare', { experimentId, baseRevision: 1, changes: { subject: 'You' }, output: 'mp4', background: true })
-  await encoding
-  expect(ctx.jobs.kill(bg.jobId, agent.id)).toBe('requested')
-  expect((await ctx.jobs.wait(bg.jobId, 5000, agent.id)).status).toBe('killed')
-  expect(await readdir(attempts)).toEqual([])
-  expect((await readdir(join(root, experimentId))).sort()).toEqual(['1', '2'])
-  const probe = await invoke('probe', { experimentId, revision: 1, axis: 't', at: 1.25 })
-  expect(probe).toMatchObject({ time: 1.25, parameters: { subject: 'They' }, observations: [] })
-  const video = await invoke('visualize', { ...lesson, scene: { duration: .2, elements: [
-    { type: 'text', x: '3 + t * 30', y: 3, label: '{subject}' },
-  ] }, output: 'mp4' })
-  expect(video.media).toMatchObject({ duration: 0.2, fps: 30 })
-  expect(video.path).toMatch(/\.mp4$/)
 })
 
 const isolation = await isolationAvailable(settings.python)
 const native = it.skipIf(!isolation && process.env.KD1_REQUIRE_ISOLATION !== '1')
 if (!isolation) console.warn('未验收：原生 GX 需要完整 Linux 隔离。')
+
+native('changes only the requested source and measures the same instant without drawing', async () => {
+  const { dir, invoke } = await setup(true)
+  const source = 'delay.py'
+  const code = await readFile('skills/dsh-kd1-anime/scenes/' + source, 'utf8')
+  const path = join(dir, source)
+  await writeFile(path, code)
+  const inspect = { action: 'inspect', sceneClass: 'Delay', source, times: [1, 'end'] }
+  const first = await invoke('scene', inspect)
+  expect(first.status).toBe('ok')
+  const atOne = { action: 'measure', experimentId: first.experimentId, revision: 1, at: 1, quantities: ['progress'] }
+  const measured = await invoke('scene', atOne)
+  expect(measured).toMatchObject({ provenance: 'scene_calculation', measurement: { values: { progress: { value: 50, unit: '%' } } }, artifacts: [] })
+  expect(measured.image).toBeUndefined()
+  expect(measured.path).toBeUndefined()
+  await writeFile(path, code.replace('delay = 2.0', 'delay = 4.0'))
+  const second = await invoke('scene', { ...inspect, baseRevision: 1 })
+  expect(second).toMatchObject({ experimentId: first.experimentId, revision: 2, baseRevision: 1 })
+  const slower = await invoke('scene', { ...atOne, revision: 2 })
+  expect(slower.measurement.values.progress.value).toBe(25)
+  expect(await invoke('scene', atOne)).toMatchObject({ cached: true, batchId: measured.batchId })
+  const other = await readFile('skills/dsh-kd1-anime/scenes/measurement.py', 'utf8')
+  await writeFile(join(dir, 'measurement.py'), other)
+  const sample = await invoke('scene', { action: 'inspect', source: 'measurement.py', sceneClass: 'Measurement' })
+  const zero = await invoke('scene', { action: 'measure', experimentId: sample.experimentId, revision: 1, at: 0 })
+  expect(zero.measurement.values.speed.reason).toBeTruthy()
+  expect(zero.measurement.values.speed.value).toBeUndefined()
+  const values = await invoke('scene', { action: 'measure', experimentId: sample.experimentId, revision: 1, at: 2 })
+  expect(values.measurement.values).toMatchObject({ speed: { value: 2, unit: 'm/s' }, distance: { value: 4, unit: 'm' } })
+})
 
 native('inspects, corrects and branches the same lesson without overwriting old evidence', async () => {
   const { dir, invoke, fiber, ctx, loop } = await setup(true)
@@ -240,7 +153,7 @@ native('inspects, corrects and branches the same lesson without overwriting old 
   expect(saved).toMatchObject({ revision: 2, revisions: [4, 3, 2, 1], sha256: corrected.sha256 })
   expect(saved.results).toHaveLength(3)
   expect(await readFile(join(dir, saved.snapshotPath), 'utf8')).toBe(original)
-  await expect(invoke('scene', frame)).rejects.toThrow(/execution_denied|原生场景执行未启用/)
+  await expect(invoke('scene', frame)).rejects.toThrow(/execution_denied|未获授权/)
 }, 120000)
 
 native('decodes the matching video and keeps old frames after edits and background cancellation', async () => {

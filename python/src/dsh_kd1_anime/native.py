@@ -61,8 +61,13 @@ def _take(kind, request):
     from manimgx.rendering.film import Cut
 
     from .diagnostics import classify
+    from .temporal import Coverage
 
     action = request["action"]
+    strategy = request.get("strategy", "fast")
+    if strategy not in ("fast", "standard", "thorough") or (action == "frame" and "strategy" in request):
+        raise Rejected("unsupported_api")
+    coverage = Coverage(strategy, FPS, MAX_FRAMES) if action != "frame" else None
     times = request.get("times", [])
     if len(times) > MAX_SAMPLES:
         raise Rejected("sample_limit")
@@ -77,12 +82,19 @@ def _take(kind, request):
     partial = False
     actual = None
 
-    def sample(when, where):
+    def sample(when, where, seen=None):
         if len(sampled) >= MAX_SAMPLES:
             raise Rejected("sample_limit")
         sampled.append(float(when))
-        seen = None if made.three_d else diagnostics.view(made)
+        if seen is None and not made.three_d:
+            seen = diagnostics.view(made)
         marks = [] if seen is None else layout.see((when, where), seen)
+        if seen is not None and strategy == "fast":
+            # A play can end between video frames. Keep that exact sheet time
+            # without claiming to have observed a nearby encoded frame.
+            tick = round(when * FPS)
+            if tick / FPS == float(when) and tick not in coverage.checked:
+                coverage.observe(made, (tick,), seen, [p for _, p in marks], where)
         if sheets:
             pixels = made.film.picture(made.camera, made.display_list())
             tile = storyboard.tile(pixels, *size)
@@ -92,24 +104,41 @@ def _take(kind, request):
             if where:
                 caption += f" scene.py:{where[1]}"
             sheets.add(caption, tile)
+        return marks
 
     class Sampling(gx.Scene):
         # As in GX inspect, read the mutable world at the sampled instants. The
         # frame sink may run later, after the world has already changed.
         def _pure_tweens(self, anim, alpha):
-            if pending and pending[-1] < self.frame + len(alpha):
+            if motion or (pending and pending[-1] < self.frame + len(alpha)):
                 return None
             return super()._pure_tweens(anim, alpha)
+
+        def _run(self, end, act=None, stop=None, frozen=False, boundaries=None):
+            if motion:
+                coverage.plan(self.frame, end, boundaries)
+            super()._run(end, act, stop, frozen, boundaries)
 
         def _emit(self, repeat=1):
             nonlocal target
             if self.frame + repeat > MAX_FRAMES:
                 raise Rejected("duration_limit")
-            if self.num_plays == len(self.film.plays):  # GX's closing frame
-                if action == "frame" and target is None:
-                    target = self.frame
-            while pending and pending[-1] < self.frame + repeat:
-                sample(Fraction(pending.pop(), FPS), _location())
+            closing = self.num_plays == len(self.film.plays)
+            if closing and action == "frame" and target is None:
+                target = self.frame
+            if repeat > 0 and (motion or (pending and pending[-1] < self.frame + repeat)):
+                requested = []
+                while pending and pending[-1] < self.frame + repeat:
+                    requested.append(pending.pop())
+                ticks = coverage.select(self.frame, repeat, requested, closing) if motion else ()
+                if ticks or requested:
+                    seen = None if self.three_d else diagnostics.view(self)
+                    where = _location()
+                    for tick in requested:
+                        marks = sample(Fraction(tick, FPS), where, seen)
+                    if ticks:
+                        problems = [p for _, p in marks] if requested else diagnostics.at(seen)
+                        coverage.observe(self, ticks, seen, problems, where)
             super()._emit(repeat)
 
     def ended(play, animations):
@@ -120,6 +149,7 @@ def _take(kind, request):
             raise Rejected("sample_limit")
         if action == "frame":
             return
+        coverage.edges.add(made.frame)
         if not times:
             sample(play.end, play.where)
         elif not pending and "end" not in times:
@@ -136,6 +166,7 @@ def _take(kind, request):
 
     observed = type(kind.__name__, (kind, Sampling), {"__module__": kind.__module__})
     made = observed()
+    motion = coverage is not None and strategy != "fast" and not made.three_d
     try:
         # The GX muxer creates sibling files. Only the finished bytes may cross
         # from the sandbox's private tmpfs into the pre-mounted output file.
@@ -162,6 +193,7 @@ def _take(kind, request):
     if action == "frame":
         return dict(result, actualTime=actual)
     result["sampledAt"] = sampled
+    result["temporalCoverage"] = coverage.report(film.frame_count, partial, made.three_d)
     if made.three_d:
         return dict(result, layout="skipped_3d")
     issues = result["diagnostics"]
@@ -177,6 +209,17 @@ def _take(kind, request):
                 break
         if len(issues) == 64:
             break
+    for hit in result["temporalCoverage"]["intervals"]:
+        if len(issues) == 64:
+            break
+        when = hit["representative"]
+        if any(item["code"] == hit["code"] and item["time"] == when for item in issues):
+            continue
+        diagnostic = {"code": hit["code"], "time": when}
+        where = coverage.locations.get(when)
+        if where and where[0] == str(SOURCE.absolute()):
+            diagnostic["sourceLine"] = where[1]
+        issues.append(diagnostic)
     return dict(result, layout="issues" if issues else "passed", checkedAt=sampled)
 
 
@@ -214,7 +257,7 @@ def _measurement(result, quantities):
 
 
 def _measure(request):
-    if (request.keys() - {"action", "sceneClass", "assets", "at", "duration", "quantities"}
+    if (request.keys() - {"action", "sceneClass", "assets", "at", "duration", "quantities", "parameters"}
             or not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]{0,79}", request.get("sceneClass", ""))):
         raise Rejected("measurement_failed")
     at, duration = request.get("at"), request.get("duration")
@@ -226,9 +269,9 @@ def _measure(request):
             or len(set(names)) != len(names)):
         raise Rejected("measurement_failed")
 
-    from manimgx.cli.scenes import load, pick
+    from manimgx.cli.scenes import pick
 
-    module = load(SOURCE)
+    module = _load(request)
     pick(SOURCE, module, request["sceneClass"])
     measure = vars(module).get("measure")
     if not isinstance(measure, FunctionType) or measure.__module__ != module.__name__:
@@ -236,11 +279,22 @@ def _measure(request):
     return _report(duration=duration, measurement=_measurement(measure(at), names))
 
 
+def _load(request):
+    from manimgx.cli.scenes import load
+
+    if "parameters" not in request:
+        return load(SOURCE)
+    from .teaching import _bindings
+
+    with _bindings(request["parameters"]):
+        return load(SOURCE)
+
+
 def _scene(request):
-    from manimgx.cli.scenes import Mistake, load, pick
+    from manimgx.cli.scenes import Mistake, pick
 
     try:
-        kind = pick(SOURCE, load(SOURCE), request["sceneClass"])
+        kind = pick(SOURCE, _load(request), request["sceneClass"])
     except Mistake:
         raise Rejected("missing_scene") from None
     return _take(kind, request)
@@ -357,6 +411,8 @@ def process(request):
             return _png()
         if action in {"verify", "decode"}:
             return _video(request)
+        if "strategy" in request and (action not in {"inspect", "render"} or request["strategy"] not in ("fast", "standard", "thorough")):
+            raise Rejected("runtime_error")
         return _scene(request)
     except (Exception, SystemExit) as error:
         # Neither exception text nor stdout from the scene belongs in a report.

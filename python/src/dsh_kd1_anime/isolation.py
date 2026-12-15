@@ -113,7 +113,7 @@ def launch(python: str, action: str, path: str = "", *assets: str) -> None:
         "mdurl", "pygments",
     ):
         readonly(packages / name, f"/deps/{name}")
-    for name in ("__init__.py", "native.py", "diagnostics.py"):
+    for name in ("__init__.py", "native.py", "diagnostics.py", "temporal.py", "teaching/__init__.py", "teaching/layout.py"):
         readonly(runner / name, f"/deps/dsh_kd1_anime/{name}")
     # Probe the same descriptor-binding primitive even with no workspace.
     fd = os.open(__file__, os.O_PATH)

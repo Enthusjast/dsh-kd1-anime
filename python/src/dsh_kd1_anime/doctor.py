@@ -10,7 +10,11 @@ def check_installation():
     import manimgx
     import numpy
     from PIL import Image
-    from . import diagnostics, native
+    from . import diagnostics, native, temporal
+    from .teaching import TeachingLayout, parameter
+
+    if parameter('scale', default=1, minimum=0, maximum=2, step=0.5, label='比例', unit='1') != 1:
+        raise RuntimeError('无法加载教学参数。')
 
     if version('manimgx') != '0.1.1' or not Path(__file__).with_name('isolation.py').is_file():
         raise RuntimeError('需要完整的原生场景工作进程和 ManimGX 0.1.1。')

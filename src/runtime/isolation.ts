@@ -22,8 +22,9 @@ async function outputs(cwd: string, action: SceneRequest['action']) {
   const dir = join(cwd, 'out')
   if (await realpath(dir) !== dir) invalidMedia()
   const media = action === 'measure' ? undefined : action === 'inspect' ? /^sheet(?:-[2-6])?\.png$/ :
-    action === 'render' ? /^video\.mp4$/ : action === 'verify' ? /^poster\.png$/ : /^frame\.png$/
+    action === 'render' ? /^video\.mp4$/ : action === 'verify' ? /^(?:poster|review-[1-4])\.png$/ : /^frame\.png$/
   let report = false
+  let mediaBytes = 0
   for (const name of await readdir(dir)) {
     const file = join(dir, name)
     const info = await lstat(file)
@@ -31,8 +32,9 @@ async function outputs(cwd: string, action: SceneRequest['action']) {
     if ((name !== 'report.json' && !media?.test(name)) || !info.isFile() || info.nlink !== 1 || info.size > max) invalidMedia()
     if (!info.size) await unlink(file)
     else if (name === 'report.json') report = true
+    else mediaBytes += info.size
   }
-  if (!report) invalidMedia()
+  if (!report || (action === 'verify' && mediaBytes > 32 * MiB)) invalidMedia()
 }
 
 export async function isolate(

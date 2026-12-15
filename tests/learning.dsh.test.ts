@@ -127,6 +127,7 @@ native('keeps the 3D handoff and its selected batch intact when only the 2D auth
   expect(selected.readiness.state).toBe('missing')
   expect(selected.reviewTarget).toEqual({ experimentId: b.experimentId, revision: 1, inspectionId: b.batchId,
     batchId: selected.batchId, reviewedSha256: selected.artifacts[0].sha256, reviewedAt: 2 })
+  expect(selected.videoTarget).toBeUndefined()
   const choose = { action: 'select', step: 'side', expectedVersion: 0, experimentId: b.experimentId, revision: 1,
     inspectionId: b.batchId, batchId: selected.batchId, reviewedAt: 2, reviewedSha256: selected.artifacts[0].sha256,
     question: '纸张变形了吗？', explanation: '只旋转镜头。', reasoning: '顶点固定，边长一，面积为一。',
@@ -225,8 +226,11 @@ class Hold(m.Scene):
   const partial = await invoke('scene', { ...inspect, times: [0] })
   expect(partial.partial).toBe(true)
   const { experimentId, revision } = partial
-  const movie = await invoke('scene', { action: 'render', experimentId, revision })
+  const movie = await invoke('scene', { action: 'render', experimentId, revision, reviewFrames: [0, 'end'] })
   expect(movie.inspectionId).toBe(partial.batchId)
+  expect(movie.reviewFrames).toHaveLength(2)
+  expect(movie.reviewFrames[0].reviewTarget).toBeUndefined()
+  expect(movie.reviewFrames[0].videoTarget).toBeUndefined()
   const full = await invoke('scene', inspect)
   expect(full).toMatchObject({ revision, partial: false })
   const frame = { action: 'frame', experimentId, revision, at: 0 }
@@ -237,6 +241,8 @@ class Hold(m.Scene):
   await expect(invoke('scene', pinned)).rejects.toThrow(/检查批次/)
   const preview = await invoke('scene', { ...pinned, inspectionId: partial.batchId })
   expect(preview).toMatchObject({ provenance: 'decoded_video', videoBatchId: movie.batchId, readiness: { state: 'preview' } })
+  expect(preview).toMatchObject({ cached: true, batchId: movie.reviewFrames[0].batchId })
+  expect(preview.videoTarget).toBeUndefined()
 
   // Recreate a previously published cross-inspection record with valid checksums and real decoded bytes.
   const folder = join(root, experimentId, String(revision))
@@ -269,15 +275,39 @@ class Travel(m.Scene):
   await writeFile(join(dir, source), code)
   const inspect = { action: 'inspect', source, sceneClass: 'Travel' }
   const { experimentId } = await invoke('scene', inspect)
-  const render = { action: 'render', experimentId, revision: 1, preset: 'draft', background: true }
+  const render = { action: 'render', experimentId, revision: 1, preset: 'draft', background: true, reviewFrames: [0, .119, .2, 'end'] }
   const job = await invoke('scene', render)
   const completed = await ctx.jobs.wait(job.jobId, 30000, agent.id)
   expect(completed.status).toBe('completed')
   const movie = JSON.parse(ctx.jobs.read(job.jobId, agent.id).result!)
   expect(movie.artifacts.map((a: {kind: string}) => a.kind)).toEqual(['video', 'poster'])
+  expect(movie.audio).toBe(false)
+  expect(movie.reviewFrames.map((f: {requestedAt: number | string}) => f.requestedAt)).toEqual(render.reviewFrames)
+  expect(movie.reviewFrames.map((f: {actualTime: number}) => f.actualTime)).toEqual([0, .1, .2, .4])
+  for (const still of movie.reviewFrames) {
+    expect(digest(await readFile(join(dir, still.path)))).toBe(still.sha256)
+    expect(still.reviewTarget).toEqual({ experimentId, revision: 1, inspectionId: movie.inspectionId,
+      batchId: still.batchId, reviewedAt: still.actualTime, reviewedSha256: still.sha256 })
+    expect(still.videoTarget).toEqual({ ...still.reviewTarget, batchId: movie.batchId, reviewFrameId: still.batchId })
+  }
   const frame = { action: 'frame', experimentId, revision: 1, at: .119 }
   const decoded = await invoke('scene', frame)
   expect(decoded).toMatchObject({ provenance: 'decoded_video', actualTime: .1, video: movie.artifacts[0].sha256, videoBatchId: movie.batchId })
+  expect(decoded).toMatchObject({ cached: true, at: .119, batchId: movie.reviewFrames[1].batchId,
+    reviewTarget: movie.reviewFrames[1].reviewTarget, videoTarget: movie.reviewFrames[1].videoTarget })
+  const duplicate = await invoke('scene', { ...render, background: false, reviewFrames: [.1, .119, .1, 'end'] })
+  expect(duplicate).toMatchObject({ cached: true, batchId: movie.batchId })
+  expect(duplicate.reviewFrames.map((f: {batchId: string}) => f.batchId)).toEqual([
+    decoded.batchId, decoded.batchId, decoded.batchId, movie.reviewFrames[3].batchId,
+  ])
+  const extra = await invoke('scene', { ...render, background: false, reviewFrames: [0, .15, .3] })
+  expect(extra).toMatchObject({ cached: true, batchId: movie.batchId, reviewFrames: [movie.reviewFrames[0],
+    { actualTime: 4 / 30 }, { actualTime: .3 }] })
+  expect(await invoke('scene', { ...frame, at: .15 })).toMatchObject({ cached: true, batchId: extra.reviewFrames[1].batchId })
+  const plain = await invoke('scene', { ...render, background: false, reviewFrames: undefined })
+  expect(plain).toMatchObject({ cached: true, batchId: movie.batchId })
+  expect(plain.reviewFrames).toBeUndefined()
+  await expect(invoke('scene', { ...render, background: false, reviewFrames: [movie.duration] })).rejects.toThrow(/片长|time_out_of_range/)
   const pinned = { ...frame, videoSha256: movie.artifacts[0].sha256 }
   expect((await invoke('scene', pinned)).batchId).toBe(decoded.batchId)
   await expect(invoke('scene', { ...pinned, videoSha256: digest('reencoded') })).rejects.toThrow(/摘要/)
@@ -285,7 +315,16 @@ class Travel(m.Scene):
   const select = { action: 'select', experimentId, revision: 1, step: 'movement', expectedVersion: 0,
     batchId: movie.batchId, inspectionId: movie.inspectionId, reviewFrameId: decoded.batchId, reviewedSha256: decoded.artifacts[0].sha256,
     reviewedAt: .1, question: '在哪里？', explanation: '仍在左边。', reasoning: '尚未经过中点。', observation: '点在左侧。', limitations: '一帧。' }
-  expect(await invoke('scene', select)).toMatchObject({ version: 1 })
+  expect(decoded.videoTarget).toEqual({ experimentId, revision: 1, batchId: select.batchId, inspectionId: select.inspectionId,
+    reviewFrameId: select.reviewFrameId, reviewedSha256: select.reviewedSha256, reviewedAt: select.reviewedAt })
+  for (const patch of [{ reviewedAt: .2 }, { reviewedSha256: movie.artifacts[0].sha256 },
+    { reviewFrameId: movie.reviewFrames[0].batchId }, { batchId: decoded.batchId }]) {
+    await expect(invoke('scene', { ...select, ...patch })).rejects.toThrow(/复核/)
+  }
+  expect(await invoke('scene', { ...select, ...decoded.videoTarget })).toMatchObject({ version: 1, batchId: movie.batchId })
+  await expect(invoke('scene', select)).rejects.toThrow(/选择已变化|selection_conflict/)
+  const note = await invoke('scene', { action: 'notes', experimentId, step: 'movement', expectedVersion: 1 })
+  expect(digest(await readFile(join(dir, note.path, '../frame.png')))).toBe(decoded.videoTarget.reviewedSha256)
   expect(await invoke('scene', { ...frame, at: 1 })).toMatchObject({ status: 'needs_revision', diagnostics: [{ code: 'time_out_of_range' }] })
   await writeFile(join(dir, source), code.replace('4*m.RIGHT', '3*m.RIGHT').replace('run_time=.3', 'run_time=8'))
   const revised = await invoke('scene', { ...inspect, times: [0] })
@@ -302,6 +341,8 @@ class Travel(m.Scene):
   expect((await ctx.jobs.wait(active.jobId, 10000, agent.id)).status).toBe('killed')
   const recover = { action: 'describe', step: select.step, experimentId }
   expect((await invoke('scene', recover)).selection).toMatchObject({ version: 1, batchId: movie.batchId })
+  expect((await invoke('scene', recover)).results).toMatchObject([{ action: 'render', id: movie.batchId, audio: false }])
+  expect((await invoke('scene', { action: 'describe', experimentId, revision: 2, operation: 'frame' })).results).toEqual([])
   expect(await readdir(attempts)).toEqual([])
   expect(await invoke('scene', { ...frame, revision: 2, at: 0 })).toMatchObject({ provenance: 'source_snapshot' })
   expect(await invoke('scene', frame)).toMatchObject({ cached: true, batchId: decoded.batchId })
@@ -342,7 +383,10 @@ native('repeats the pendulum experiment without editing source or mixing clocks,
   expect(altered).toMatchObject({ parameters: { gravity: 3.71, length_m: 9 }, changed: ['gravity'], fixed: ['length_m'] })
   const thorough = await invoke('scene', { ...inspect, strategy: 'thorough' })
   expect(thorough).toMatchObject({ revision, cached: false, temporalCoverage: { strategy: 'thorough' } })
-  const movie = await invoke('scene', { action: 'render', experimentId, revision, instanceId: nine!.instanceId })
+  const movie = await invoke('scene', { action: 'render', experimentId, revision, instanceId: nine!.instanceId, reviewFrames: [1] })
+  expect(movie.reviewFrames[0].videoTarget).toMatchObject({ instanceId: nine!.instanceId, inspectionId: nine!.checked.batchId })
+  expect(await invoke('scene', { ...frame, instanceId: nine!.instanceId })).toMatchObject({ cached: true, batchId: movie.reviewFrames[0].batchId })
+  await expect(invoke('scene', { action: 'render', experimentId, revision, reviewFrames: [1] })).rejects.toThrow(/instanceId/)
   await expect(invoke('scene', { ...frame, instanceId: four!.instanceId, videoSha256: movie.artifacts[0].sha256 })).rejects.toThrow(/摘要/)
   const restored = await invoke('scene', { ...frame, instanceId: one!.instanceId })
   expect(restored).toMatchObject({ cached: true, batchId: one!.image.batchId, provenance: 'source_snapshot' })

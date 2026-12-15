@@ -58,7 +58,9 @@
         {"additionalProperties": false, "required": ["experimentId", "revision"], "properties": {
           "action": {"const": "render"}, "experimentId": {"$ref": "#/definitions/id"}, "revision": {"$ref": "#/definitions/revision"},
           "instanceId": {"$ref": "#/definitions/hash"}, "inspectionId": {"$ref": "#/definitions/batch"}, "strategy": {"$ref": "#/definitions/strategy"},
-          "preset": {"enum": ["draft", "final"]}, "background": {"type": "boolean"}
+          "preset": {"enum": ["draft", "final"]}, "background": {"type": "boolean"},
+          "reviewFrames": {"type": "array", "minItems": 1, "maxItems": 4,
+            "items": {"anyOf": [{"type": "number", "minimum": 0, "exclusiveMaximum": 20}, {"const": "end"}]}}
         }},
         {"additionalProperties": false, "required": ["experimentId", "revision", "at"], "properties": {
           "action": {"const": "measure"}, "experimentId": {"$ref": "#/definitions/id"}, "revision": {"$ref": "#/definitions/revision"},
@@ -79,7 +81,14 @@
           "reviewedSha256": {"$ref": "#/definitions/hash"}, "reviewedAt": {"$ref": "#/definitions/time"},
           "question": {"$ref": "#/definitions/summary"}, "explanation": {"$ref": "#/definitions/summary"},
           "reasoning": {"$ref": "#/definitions/summary"}, "observation": {"$ref": "#/definitions/summary"},
-          "limitations": {"$ref": "#/definitions/summary"}, "warningReason": {"$ref": "#/definitions/summary"}
+          "limitations": {"$ref": "#/definitions/summary"}, "warningReason": {"$ref": "#/definitions/summary"},
+          "chapters": {"type": "array", "minItems": 1, "maxItems": 12, "items": {
+            "type": "object", "additionalProperties": false, "required": ["start", "end", "text"],
+            "properties": {
+              "start": {"$ref": "#/definitions/time"}, "end": {"$ref": "#/definitions/time"},
+              "text": {"type": "string", "pattern": "\\S", "minLength": 1, "maxLength": 140}
+            }
+          }}
         }},
         {"additionalProperties": false, "required": ["experimentId", "step", "expectedVersion"], "properties": {
           "action": {"const": "notes"}, "experimentId": {"$ref": "#/definitions/id"}, "step": {"$ref": "#/definitions/step"},
@@ -116,7 +125,8 @@
         "required": ["duration"],
         "properties": {
           "layout": {"const": "unchecked"}, "checkedAt": {"maxItems": 0}, "timeline": {"maxItems": 0}, "diagnostics": {"maxItems": 0},
-          "sampledAt": false, "actualTime": false, "fps": false, "width": false, "height": false, "partial": false
+          "sampledAt": false, "actualTime": false, "fps": false, "width": false, "height": false, "partial": false,
+          "audio": false, "reviewTimes": false
         }
       },
       "properties": {
@@ -128,6 +138,9 @@
         "sampledAt": {"type": "array", "items": {"$ref": "#/definitions/time"}, "maxItems": 36},
         "duration": {"type": "number", "minimum": 0, "maximum": 20},
         "actualTime": {"$ref": "#/definitions/time"},
+        "audio": {"type": "boolean"},
+        "reviewTimes": {"type": "array", "minItems": 1, "maxItems": 4,
+          "items": {"anyOf": [{"$ref": "#/definitions/time"}, {"type": "null"}]}},
         "fps": {"type": "number", "minimum": 1, "maximum": 60},
         "width": {"type": "integer", "minimum": 1, "maximum": 4096},
         "height": {"type": "integer", "minimum": 1, "maximum": 4096},

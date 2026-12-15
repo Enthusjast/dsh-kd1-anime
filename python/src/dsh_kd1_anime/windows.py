@@ -24,7 +24,8 @@ SYSTEM = Path(os.environ['SystemRoot']) / 'System32'
 OUTPUTS = {
     'inspect': ['sheet.png', *(f'sheet-{n}.png' for n in range(2, 7))],
     'measure': [], 'frame': ['frame.png'], 'render': ['video.mp4'],
-    'png': ['frame.png'], 'verify': ['poster.png'], 'decode': ['frame.png'], 'probe': [],
+    'png': ['frame.png'], 'decode': ['frame.png'], 'probe': [], 'narrate': ['video.mp4'],
+    'verify': ['poster.png', *(f'review-{n}.png' for n in range(1, 5))],
 }
 
 
@@ -98,7 +99,8 @@ def runtime(python, key, capability):
                 shutil.copyfile(site / item, deps / item)
         worker = deps / 'dsh_kd1_anime'
         (worker / 'teaching').mkdir(parents=True)
-        for item in ('__init__.py', 'native.py', 'diagnostics.py', 'temporal.py', 'teaching/__init__.py', 'teaching/layout.py'):
+        for item in ('__init__.py', 'native.py', 'narration.py', 'diagnostics.py', 'temporal.py',
+                     'teaching/__init__.py', 'teaching/layout.py'):
             shutil.copyfile(Path(__file__).parent / item, worker / item)
         try:
             stage.rename(target)

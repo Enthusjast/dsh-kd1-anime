@@ -19,7 +19,8 @@ FILES = {
     "measure": ("scene.py", ()),
     "frame": ("scene.py", ("frame.png",)),
     "render": ("scene.py", ("video.mp4",)),
-    "verify": ("input.mp4", ("poster.png",)),
+    "verify": ("input.mp4", ("poster.png", *(f"review-{i}.png" for i in range(1, 5)))),
+    "narrate": ("input.mp4", ("video.mp4",)),
     "decode": ("input.mp4", ("frame.png",)),
     "png": ("input.png", ("frame.png",)),
 }
@@ -37,24 +38,25 @@ def attempt(args: list[str], path: str, action: str, assets: tuple[str, ...]) ->
     info = os.fstat(directory)
     if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
         raise PermissionError
-    fd = os.open(source, os.O_PATH | os.O_NOFOLLOW, dir_fd=directory)
-    info = os.fstat(fd)
+
+    def bind_input(name, limit, dest):
+        fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=directory)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
+            raise PermissionError
+        os.set_inheritable(fd, True)
+        args.extend(("--ro-bind-fd", str(fd), f"/work/{dest}"))
+
     limit = {"scene.py": 128 * 1024, "input.mp4": 32 * MIB, "input.png": 16 * MIB}
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit[source]:
-        raise PermissionError
-    os.set_inheritable(fd, True)
-    args.extend(("--ro-bind-fd", str(fd), f"/work/{source}"))
+    bind_input(source, limit[source], source)
+    if action == "narrate":
+        bind_input("speech.pcm", 2 * MIB, "speech.pcm")
     if len(assets) > 4 or (assets and source != "scene.py"):
         raise PermissionError
     for name in assets:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}\.(png|jpg|csv|json)", name):
             raise PermissionError
-        asset = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=directory)
-        info = os.fstat(asset)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 4 * MIB:
-            raise PermissionError
-        os.set_inheritable(asset, True)
-        args.extend(("--ro-bind-fd", str(asset), f"/work/assets/{name}"))
+        bind_input(name, 4 * MIB, f"assets/{name}")
     os.mkdir("out", 0o700, dir_fd=directory)
     out = os.open("out", flags, dir_fd=directory)
     for name in ("report.json", *outputs):
@@ -115,6 +117,8 @@ def launch(python: str, action: str, path: str = "", *assets: str) -> None:
         readonly(packages / name, f"/deps/{name}")
     for name in ("__init__.py", "native.py", "diagnostics.py", "temporal.py", "teaching/__init__.py", "teaching/layout.py"):
         readonly(runner / name, f"/deps/dsh_kd1_anime/{name}")
+    if action == "narrate":
+        readonly(runner / "narration.py", "/deps/dsh_kd1_anime/narration.py")
     # Probe the same descriptor-binding primitive even with no workspace.
     fd = os.open(__file__, os.O_PATH)
     os.set_inheritable(fd, True)
@@ -173,7 +177,11 @@ def inside(action: str) -> None:
     if os.getpid() != 1 or os.getuid() == 0 or os.getcwd() != "/work":
         raise PermissionError
     # A numerical call has just one writable report, no video or GPU scratch files.
-    file_limit = 64 * 1024 if action == "measure" else (256 if action in {"inspect", "frame", "render"} else 16) * MIB
+    file_limit = 256 * MIB if action in {"inspect", "frame", "render"} else 16 * MIB
+    if action == "measure":
+        file_limit = 64 * 1024
+    elif action == "narrate":
+        file_limit = 32 * MIB
     for kind, maximum in (
         (resource.RLIMIT_AS, 3 * 1024 * MIB), (resource.RLIMIT_CPU, 8 if action == "measure" else 180),
         (resource.RLIMIT_NPROC, 128), (resource.RLIMIT_NOFILE, 256),

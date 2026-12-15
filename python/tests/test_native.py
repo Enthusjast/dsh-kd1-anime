@@ -143,6 +143,7 @@ def test_clean_frame_and_video_hold_share_logical_ticks():
     Path("out/video.mp4").replace("input.mp4")
     verified = native.process({"action": "verify", "preset": "draft"})
     assert verified["fps"] == 30 and verified["duration"] == 13 / 30
+    assert verified["audio"] is False and "reviewTimes" not in verified
     assert (verified["width"], verified["height"]) == (1280, 720)
     assert horizontal_center("out/poster.png") == pytest.approx(0.5, abs=0.015)
     for at, tick, expected in [(0.08, 2, 0.29), ("end", 12, 0.71)]:
@@ -152,6 +153,20 @@ def test_clean_frame_and_video_hold_share_logical_ticks():
     assert native.process({"action": "decode", "at": 13 / 30})["diagnostics"] == [{"code": "time_out_of_range"}]
     assert native.process({"action": "verify", "preset": "final"})["diagnostics"] == [{"code": "invalid_media"}]
 
+    reviews = ["end", 0.08, 0.2, 0]
+    verified = native.process({"action": "verify", "preset": "draft", "reviewFrames": reviews})
+    assert verified["reviewTimes"] == [12 / 30, 2 / 30, 6 / 30, 0]
+    for slot, at in enumerate(reviews, 1):
+        decoded = native.process({"action": "decode", "at": at})
+        assert decoded["actualTime"] == verified["reviewTimes"][slot - 1]
+        assert Path(f"out/review-{slot}.png").read_bytes() == Path("out/frame.png").read_bytes()
+        Path(f"out/review-{slot}.png").unlink()
+    duplicate = native.process({"action": "verify", "reviewFrames": [0.01, 0, "end", 0.4]})
+    assert duplicate["reviewTimes"] == [0, 0.4]
+    assert len(list(Path("out").glob("review-*.png"))) == 2
+    for times in ([], [0] * 5, None, [13 / 30], [-1], [True], [float("nan")], [float("inf")], ["last"]):
+        assert native.process({"action": "verify", "reviewFrames": times})["diagnostics"]
+
     # Corrupt only the last video packet: validating a poster alone misses it.
     with av.open("input.mp4") as movie:
         last = [p for p in movie.demux(video=0) if p.size][-1]
@@ -159,6 +174,26 @@ def test_clean_frame_and_video_hold_share_logical_ticks():
         data.seek(last.pos)
         data.write(bytes(last.size))
     assert native.process({"action": "verify"})["diagnostics"] == [{"code": "invalid_media"}]
+    assert native.process({"action": "verify", "reviewFrames": [0]})["diagnostics"] == [{"code": "invalid_media"}]
+
+
+def test_review_ticks_inside_long_hold_and_optional_output_failure():
+    class Hold(m.Scene):
+        def construct(self):
+            self.add(m.Dot())
+            self.wait(4)
+
+    native._take(Hold, {"action": "render"})
+    Path("out/video.mp4").replace("input.mp4")
+    with av.open("input.mp4") as movie:
+        assert movie.streams.video[0].frames < 120
+    # One unavailable slot must not discard the poster, movie or other requests.
+    Path("out/review-2.png").mkdir()
+    verified = native.process({"action": "verify", "reviewFrames": [0, 1, 2.001, "end"]})
+    assert verified["diagnostics"] == []
+    assert verified["reviewTimes"] == [0, None, 2, 4]
+    assert Path("out/poster.png").read_bytes() == Path("out/review-3.png").read_bytes()
+    assert Path("out/review-1.png").read_bytes() == Path("out/review-3.png").read_bytes()
 
 
 def test_final_render_keeps_layout_issues_and_decodes_audio():
@@ -173,6 +208,7 @@ def test_final_render_keeps_layout_issues_and_decodes_audio():
     verified = native.process({"action": "verify", "preset": "final"})
     assert (verified["width"], verified["height"]) == (1920, 1080)
     assert verified["duration"] == 4 / 30
+    assert verified["audio"] is True
 
 
 def test_png_reencoding_removes_metadata_and_rejects_bad_input():

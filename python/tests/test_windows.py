@@ -70,9 +70,14 @@ class Lesson(m.Scene):
             run('render', lesson, sceneClass='Lesson', preset='draft')
             movie = (root / 'render/out/video.mp4').read_bytes()
             self.assertGreater(len(movie), 500)
-            facts = run('verify', video=movie, preset='draft')
+            facts = run('verify', video=movie, preset='draft', reviewFrames=[0, .1, .2, 'end'])
+            self.assertEqual(facts['reviewTimes'], [0, .1, .2, .3])
+            self.assertIs(facts['audio'], False)
+            self.assertEqual({p.name for p in (root / 'verify/out').iterdir()},
+                             {'report.json', 'poster.png', *(f'review-{n}.png' for n in range(1, 5))})
             self.assertEqual((facts['width'], facts['height']), (1280, 720))
             self.assertEqual(run('decode', video=movie, at=0, preset='draft')['actualTime'], 0)
+            self.assertEqual((root / 'verify/out/review-1.png').read_bytes(), (root / 'decode/out/frame.png').read_bytes())
             self.assertEqual(sentinel.read_text(), 'private')
 
 

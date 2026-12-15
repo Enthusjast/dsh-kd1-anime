@@ -10,26 +10,50 @@ import { workerIdentity } from '../runtime/identity.js'
 import { workspace } from '../runtime/index.js'
 import { isolate } from '../runtime/isolation.js'
 import { isolationAvailable, isolationPlatform } from '../runtime/capability.js'
-import { collectMedia, type Run } from './media.js'
-import { evidence, type Execution, type SceneCall, type SceneRequest } from './protocol.js'
+import { collectMedia, collectReview, verifyVideo, type Run, type Verification } from './media.js'
+import { evidence, frameTime, invalidMedia, reviewTimes, type Execution, type Moment, type SceneCall, type SceneRequest } from './protocol.js'
 import { declarations, instance } from './parameters.js'
 import { describe } from './history.js'
 import { saveLesson } from './selection.js'
-import { batchKey, batches, commit, files, findSource, fullInspection, mediaBytes, numbers, readiness, sceneId, snapshot, sourceBytes,
+import { batchKey, batches, commit, decodedOptions, files, findSource, fullInspection, mediaBytes, numbers, readiness, sceneId, snapshot, sourceBytes,
   type Batch, type Snapshot, type Source } from './store.js'
 
-function result(cwd: string, experimentId: string, snap: Snapshot, batch: Batch, cached: boolean, inspection?: Batch) {
+type Guard = { sha256: string; assets: Record<string, string> }
+type Reviews = { requested: Moment[]; frames: Map<number, Batch> }
+
+function targets(experimentId: string, revision: number, frame: Batch, sha256: string, inspection?: Batch) {
+  if (!inspection || !fullInspection(inspection) || !inspection.report.temporalCoverage || inspection.report.duration !== frame.report.duration) return {}
+  const { instanceId, videoBatchId } = frame.options
+  const reviewTarget = { experimentId, revision, inspectionId: inspection.id, batchId: frame.id,
+    ...(instanceId && { instanceId }), reviewedAt: frame.report.actualTime, reviewedSha256: sha256 }
+  return { reviewTarget, ...(videoBatchId && { videoTarget: { ...reviewTarget, batchId: videoBatchId, reviewFrameId: frame.id } }) }
+}
+
+function reviewIndex(cwd: string, experimentId: string, snap: Snapshot, movie: Batch, reviews: Reviews, inspection?: Batch) {
+  const reviewFrames = []
+  const missingReviewFrames = []
+  for (const requestedAt of reviews.requested) {
+    const frame = movie.report.duration && reviews.frames.get(frameTime(requestedAt, movie.report.duration))
+    if (!frame) {
+      missingReviewFrames.push(requestedAt)
+      continue
+    }
+    const { sha256, path } = files(cwd, snap, frame)[0]!
+    reviewFrames.push({ requestedAt, actualTime: frame.report.actualTime, batchId: frame.id, sha256, path,
+      ...targets(experimentId, snap.number, frame, sha256, inspection) })
+  }
+  return { reviewFrames, ...(missingReviewFrames.length > 0 && { missingReviewFrames }) }
+}
+
+function result(cwd: string, experimentId: string, snap: Snapshot, batch: Batch, cached: boolean, inspection?: Batch, reviews?: Reviews) {
   const artifacts = files(cwd, snap, batch)
   const still = batch.action === 'frame' && artifacts.find(item => item.kind === 'frame')
   return {
     action: batch.action, experimentId, revision: snap.number, ...snap.meta,
     snapshotPath: relative(cwd, join(snap.dir, 'scene.py')), batchId: batch.id,
     ...batch.options, ...evidence(batch.report), cached, artifacts, readiness: readiness(batch, inspection),
-    ...(still && inspection && fullInspection(inspection) && { reviewTarget: {
-      experimentId, revision: snap.number, inspectionId: inspection.id, batchId: batch.id,
-      ...(batch.options.instanceId && { instanceId: batch.options.instanceId }),
-      reviewedAt: batch.report.actualTime, reviewedSha256: still.sha256,
-    } }),
+    ...(still && targets(experimentId, snap.number, batch, still.sha256, inspection)),
+    ...(reviews && reviewIndex(cwd, experimentId, snap, batch, reviews, inspection)),
     ...(inspection && { inspectionCoverage: inspection.report.temporalCoverage ?? 'unknown',
       inspectionLayout: inspection.report.layout, inspectionDiagnostics: inspection.report.diagnostics }),
     provenance: batch.action === 'measure' ? 'scene_calculation' : batch.options.video ? 'decoded_video' : 'source_snapshot',
@@ -42,15 +66,19 @@ async function matchingBatch(history: Batch[], action: Batch['action'], key: str
   for (const item of history) {
     if (item.action !== action || item.key !== key || (!item.artifacts.length && action !== 'measure')) continue
     try {
-      for (const artifact of item.artifacts) await mediaBytes(snap, item, artifact)
-      return item
+      let video: Buffer | undefined
+      for (const artifact of item.artifacts) {
+        const bytes = await mediaBytes(snap, item, artifact)
+        if (artifact.kind === 'video') video = bytes
+      }
+      return { batch: item, video }
     } catch (error) {
       if (!hasCode(error, 'ENOENT', 'invalid_file', 'invalid_media')) throw error
     }
   }
 }
 
-async function runScene(cwd: string, ctx: Context, agent: Agent, settings: PluginConfig, args: Execution, signal: AbortSignal) {
+async function runScene(cwd: string, ctx: Context, agent: Agent, settings: PluginConfig, args: Execution, signal: AbortSignal, guard?: Guard) {
   const check = async () => {
     signal.throwIfAborted()
     if (await workspace(ctx, agent, signal) !== cwd) throw new Failure('permission_denied', '工作区已切换。')
@@ -88,6 +116,10 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
     if (args.assets) {
       meta.assets = {}
       for (const name of args.assets.toSorted()) meta.assets[name] = await approved(join(cwd, dirname(args.source)), args.source, name)
+    }
+    if (guard && (meta.sha256 !== guard.sha256 || Object.keys(meta.assets ?? {}).length !== Object.keys(guard.assets).length ||
+        Object.entries(guard.assets).some(([name, sha]) => meta.assets?.[name] !== sha))) {
+      throw new Failure('source_changed', '工作副本或素材已改变，请重新检查后再调参。')
     }
     current = await findSource(dir, meta, revisions)
     if (current) meta = current.meta
@@ -157,25 +189,40 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
     if (movie && current) {
       const video = movie.artifacts.find(a => a.kind === 'video')!
       input = await mediaBytes(current, movie, video)
-      options.video = video.sha256
-      options.videoBatchId = movie.id
-      options.preset = movie.options.preset
+      options = decodedOptions(movie, args.at)
+      changes = { at: args.at }
       request = { action: 'decode', preset: options.preset, at: args.at }
     }
   }
+  // Review requests never enter the scene sandbox or the render key.
+  const reviews: Reviews | undefined = args.action === 'render' && args.reviewFrames ?
+    { requested: args.reviewFrames, frames: new Map() } : undefined
   const key = batchKey(meta, args.action, options, duration)
-  if (current) {
-    const hit = await matchingBatch(history, args.action, key, current)
-    if (hit) {
+  const hit = current && await matchingBatch(history, args.action, key, current)
+  let missing: number[] | undefined
+  if (hit && current) {
+    if (reviews) {
+      if (!hit.video || !hit.batch.report.duration) invalidMedia()
+      missing = []
+      for (const at of reviewTimes(reviews.requested, hit.batch.report.duration)) {
+        const frameKey = batchKey(meta, 'frame', decodedOptions(hit.batch, at))
+        const saved = await matchingBatch(history, 'frame', frameKey, current)
+        if (saved) reviews.frames.set(at, saved.batch)
+        else missing.push(at)
+      }
+    }
+    if (!missing?.length) {
       if (!await isolationAvailable(settings.python)) throw new Failure('execution_denied', '隔离环境不可用，仅可通过 describe 查询历史。')
       await check()
-      return { ...result(cwd, experimentId, current, hit, true, inspection), ...changes }
+      return { ...result(cwd, experimentId, current, hit.batch, true, inspection, reviews), ...changes }
     }
+  } else if (reviews && inspection?.report.duration) {
+    reviewTimes(reviews.requested, inspection.report.duration)
   }
   const attempts = await directory(join(root, 'attempts'), true)
   const attempt = await mkdtemp(join(attempts, 'scene-'))
   try {
-    const publish = await directory(join(attempt, 'publish'), true)
+    const publish = join(attempt, 'publish')
     const run: Run = async (operation, data) => {
       await check()
       const sandbox = await mkdtemp(join(attempt, 'run-'))
@@ -188,24 +235,54 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
       await isolate(ctx, agent, signal, settings, sandbox, operation)
       return directory(join(sandbox, 'out'))
     }
-    const { report, artifacts } = await collectMedia(run, publish, request, input)
-    const batch: Batch = { action: args.action, key, id: randomUUID(), createdAt: Date.now(),
-      snapshot: digest(JSON.stringify(meta)), options, report, artifacts }
+    let batch: Batch
+    let verification: Verification | undefined
+    if (hit) {
+      batch = hit.batch
+      verification = await verifyVideo(run, hit.video!, batch.options.preset, batch.report.duration!, missing)
+      if (batch.report.audio !== undefined && batch.report.audio !== verification.facts.audio) invalidMedia()
+    } else {
+      const collected = await collectMedia(run, await directory(publish, true), request, input, reviews?.requested)
+      verification = collected.verification
+      batch = { action: args.action, key, id: randomUUID(), createdAt: Date.now(),
+        snapshot: digest(JSON.stringify(meta)), options, report: collected.report, artifacts: collected.artifacts }
+    }
     if (identity !== await workerIdentity(settings.python)) throw new Failure('environment_changed', '运行期间绘图环境发生变化，未发布。')
     if (!current && assets.size) {
       const folder = await directory(join(attempt, 'revision'), true)
       const saved = await directory(join(folder, 'assets'), true)
       for (const [name, bytes] of assets) await writeFile(join(saved, name), bytes, { mode: 0o400, flag: 'wx', signal })
     }
-    const published = await commit(dir, attempt, code, meta, parent, current, batch, check)
-    return { ...result(cwd, experimentId, published, batch, false, inspection), ...changes }
+    // Publish the verified parent first. Cancellation or disk pressure can leave
+    // fewer children, never a review frame pointing at an uncommitted movie.
+    const published = hit ? current! : await commit(dir, attempt, code, meta, parent, current, batch, check)
+    if (reviews && verification?.facts.reviewTimes) {
+      for (const [index, at] of verification.facts.reviewTimes.entries()) {
+        if (at === null) continue
+        await check()
+        try {
+          const media = await collectReview(verification, await directory(publish, true), index + 1, at)
+          if (!media) continue
+          const options = decodedOptions(batch, at)
+          const frame: Batch = { action: 'frame', id: randomUUID(), key: batchKey(meta, 'frame', options),
+            createdAt: Date.now(), snapshot: published.hash, options, ...media }
+          await commit(dir, attempt, code, meta, undefined, published, frame, check)
+          reviews.frames.set(at, frame)
+        } catch (error) {
+          if (!hasCode(error, 'ENOSPC', 'EDQUOT')) throw error
+          await rm(publish, { recursive: true, force: true })
+        }
+      }
+      await check()
+    }
+    return { ...result(cwd, experimentId, published, batch, !!hit, inspection, reviews), ...changes }
   } finally {
     await directory(attempts)
     await rm(attempt, { recursive: true, force: true })
   }
 }
 
-export async function scene(ctx: Context, agent: Agent, settings: PluginConfig, args: SceneCall, signal: AbortSignal) {
+export async function scene(ctx: Context, agent: Agent, settings: PluginConfig, args: SceneCall, signal: AbortSignal, guard?: Guard) {
   try {
     if (args.action === 'describe') {
       const cwd = await workspace(ctx, agent, signal, true)
@@ -231,7 +308,7 @@ export async function scene(ctx: Context, agent: Agent, settings: PluginConfig, 
       }
     })
     try {
-      return await runScene(await workspace(ctx, agent, control), ctx, agent, settings, args, control)
+      return await runScene(await workspace(ctx, agent, control), ctx, agent, settings, args, control, guard)
     } catch (error) {
       if (deadline.aborted) throw new Failure('timeout', '场景执行超时，已停止本次操作。')
       revoked.signal.throwIfAborted()

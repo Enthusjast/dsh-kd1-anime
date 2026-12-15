@@ -348,6 +348,19 @@ def _video(request):
             target = ticks - 1
         if target >= ticks:
             raise Rejected("time_out_of_range")
+        reviews = {}
+        if "reviewFrames" in request:
+            times = request["reviewFrames"]
+            if not verify or not isinstance(times, list) or not 1 <= len(times) <= 4:
+                raise Rejected("invalid_media")
+            for at in times:
+                if at != "end" and (not _finite(at) or not 0 <= at < ticks / FPS):
+                    raise Rejected("time_out_of_range")
+                reviews[ticks - 1 if at == "end" else _index(at)] = None
+        # Preserve first-request order for file slots. Convert a held picture only
+        # once, and publish nothing until the last video and audio samples pass.
+        pending = sorted({target, *reviews}, reverse=True)
+        pictures = {}
         codec.options = {"err_detect": "explode"}
         codec.thread_count = 2
         position = count = samples = 0
@@ -365,14 +378,34 @@ def _video(request):
             if ((frame.width, frame.height) != size or frame.pts * frame.time_base * FPS != position
                     or length.denominator != 1 or not 0 < length <= ticks - position):
                 raise Rejected("invalid_media")
-            if position <= target < position + length:
-                picture = frame.to_image()
+            if pending and pending[-1] < position + length:
+                try:
+                    picture = frame.to_image()
+                except (OSError, ValueError):
+                    if position <= target < position + length:
+                        raise
+                    picture = None
+                while pending and pending[-1] < position + length:
+                    pictures[pending.pop()] = picture
             count += 1
             position += int(length)
         if count != stream.frames or position != ticks or (audio and samples != ticks * 48000 // FPS):
             raise Rejected("invalid_media")
-        picture.save(OUT / ("poster.png" if verify else "frame.png"))
-        return _report(width=size[0], height=size[1], duration=ticks / FPS, fps=FPS, actualTime=target / FPS)
+        pictures[target].save(OUT / ("poster.png" if verify else "frame.png"))
+        report = _report(width=size[0], height=size[1], duration=ticks / FPS, fps=FPS, actualTime=target / FPS)
+        if verify:
+            report["audio"] = bool(audio)
+        if reviews:
+            for slot, tick in enumerate(reviews, 1):
+                if pictures[tick] is None:
+                    continue
+                try:
+                    pictures[tick].save(OUT / f"review-{slot}.png")
+                except OSError:
+                    continue  # The verified movie and mandatory poster are still usable.
+                reviews[tick] = tick / FPS
+            report["reviewTimes"] = list(reviews.values())
+        return report
 
 
 def _error(error, media):
@@ -413,6 +446,10 @@ def process(request):
             return _png()
         if action in {"verify", "decode"}:
             return _video(request)
+        if action == "narrate":
+            from .narration import mux
+
+            return mux(request)
         if "strategy" in request and (action not in {"inspect", "render"} or request["strategy"] not in ("fast", "standard", "thorough")):
             raise Rejected("runtime_error")
         return _scene(request)
@@ -420,7 +457,7 @@ def process(request):
         # Neither exception text nor stdout from the scene belongs in a report.
         if action == "measure" and not isinstance(error, Rejected):
             return _report(diagnostics=[{"code": "measurement_failed"}])
-        return _error(error, action in {"verify", "decode", "png"})
+        return _error(error, action in {"verify", "decode", "png", "narrate"})
 
 
 if __name__ == "__main__":

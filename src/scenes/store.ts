@@ -2,7 +2,7 @@ import { readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 import { Failure, invalid } from '../contracts.js'
 import { bounded, digest, directory, hasCode } from '../results/media.js'
-import { parseCall, validateReport, type Report, type Strategy } from './protocol.js'
+import { frameTime, parseCall, validateReport, type Moment, type Report, type Strategy } from './protocol.js'
 import { declarations, instance, type Values } from './parameters.js'
 
 export type Source = {
@@ -82,6 +82,16 @@ export function batchKey(meta: Source, action: Batch['action'], options: Batch['
   return digest(JSON.stringify([meta.sha256, meta.sceneClass, meta.assets, meta.environment, action, inputs]))
 }
 
+// Single and batched decodes must construct the same key, even for different
+// requests within a held tick. The public result retains the requested time.
+export function decodedOptions(movie: Batch, requested: Moment): Batch['options'] {
+  const { instanceId, parameters, inspectionId, preset } = movie.options
+  const duration = movie.report.duration!
+  const at = requested !== 'end' && requested >= duration ? requested : frameTime(requested, duration)
+  return { ...(instanceId && { instanceId, parameters }), inspectionId, preset, at,
+    video: movie.artifacts.find(a => a.kind === 'video')!.sha256, videoBatchId: movie.id }
+}
+
 export async function batches(snap: Snapshot) {
   const folder = await directory(join(snap.dir, 'results'))
   const entries = await readdir(folder, { withFileTypes: true })
@@ -126,6 +136,9 @@ export async function batches(snap: Snapshot) {
       const movie = byId.get(b.options.videoBatchId)
       if (movie?.action !== 'render' || movie.options.instanceId !== b.options.instanceId || movie.options.preset !== b.options.preset ||
           !movie.artifacts.some(a => a.kind === 'video' && a.sha256 === b.options.video)) corrupted()
+      if (b.artifacts.length && (!movie.report.duration || b.report.duration !== movie.report.duration ||
+          b.artifacts.length !== 1 || b.artifacts[0]!.kind !== 'frame' || b.artifacts[0]!.file !== 'frame.png' ||
+          b.report.actualTime !== frameTime(b.options.at!, movie.report.duration) || b.report.actualTime >= movie.report.duration)) corrupted()
     }
   }
   return result.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id, 'en'))
@@ -185,6 +198,12 @@ export async function commit(dir: string, attempt: string, code: Buffer, meta: S
   const live = await snapshot(dir, existing.number)
   if (live.hash !== existing.hash || batch.snapshot !== live.hash) corrupted()
   const results = await directory(join(live.dir, 'results'))
+  if (batch.options.videoBatchId) {
+    const movie = await record<Batch>(join(results, batch.options.videoBatchId, 'batch.json'))
+    if (movie.id !== batch.options.videoBatchId || movie.snapshot !== live.hash || movie.action !== 'render' ||
+        movie.options.inspectionId !== batch.options.inspectionId || movie.options.instanceId !== batch.options.instanceId ||
+        movie.options.preset !== batch.options.preset || !movie.artifacts.some(a => a.kind === 'video' && a.sha256 === batch.options.video)) corrupted()
+  }
   await check()
   await rename(staged, join(results, batch.id))
   return live

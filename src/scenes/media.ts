@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { PNG } from 'pngjs'
 import { Failure } from '../contracts.js'
 import { bounded, digest, hasCode } from '../results/media.js'
-import { invalidMedia, validateReport, type Report, type SceneRequest } from './protocol.js'
+import { frameTime, invalidMedia, reviewTimes, validateReport, type Moment, type Preset, type Report, type SceneRequest } from './protocol.js'
 import type { Artifact } from './store.js'
 
 export type Run = (request: SceneRequest, input: Buffer) => Promise<string>
@@ -33,12 +33,38 @@ async function png(dir: string, file: string, kind: Artifact['kind'], bytes: Buf
   return save(dir, file, kind, bytes, width, height)
 }
 
+export type Verification = { out: string; facts: Report }
+
+export async function verifyVideo(run: Run, bytes: Buffer, preset: Preset | undefined, duration: number, times?: Moment[]) {
+  const request: SceneRequest = { action: 'verify', preset, ...(times && { reviewFrames: reviewTimes(times, duration) }) }
+  const out = await run(request, bytes)
+  const facts = await reportFrom(out, request)
+  const final = preset === 'final'
+  if (facts.diagnostics.length || facts.duration !== duration || facts.width !== (final ? 1920 : 1280) ||
+      facts.height !== (final ? 1080 : 720)) invalidMedia()
+  return { out, facts }
+}
+
+export async function collectReview({ out, facts }: Verification, dir: string, slot: number, actualTime: number) {
+  try {
+    const bytes = await bounded(join(out, `review-${slot}.png`), 16 * 1024 ** 2)
+    const artifact = await png(dir, 'frame.png', 'frame', bytes, facts)
+    const { width, height, fps, duration } = facts
+    const report: Report = { layout: 'unchecked', checkedAt: [], timeline: [], diagnostics: [], width, height, fps, duration, actualTime }
+    return { report, artifacts: [artifact] }
+  } catch (error) {
+    if (!hasCode(error, 'invalid_media', 'invalid_file', 'ENOENT')) throw error
+  }
+}
+
 const correctable = ['layout_overlap', 'small_text', 'layout_issue', 'out_of_frame']
 
 // The scene's report is only advisory. Decode untrusted bytes in a new sandbox that cannot import the scene.
-export async function collectMedia(run: Run, dir: string, request: SceneRequest, input: Buffer) {
+export async function collectMedia(run: Run, dir: string, request: SceneRequest, input: Buffer, reviews?: Moment[]):
+  Promise<{ report: Report; artifacts: Artifact[]; verification?: Verification }> {
   const out = await run(request, input)
   const report = await reportFrom(out, request)
+  if (report.audio !== undefined) invalidMedia() // Only the separate verifier can attest to audio.
   const artifacts: Artifact[] = []
   if (request.action === 'measure') return { report, artifacts }
   if (report.diagnostics.some(d => d.code === 'invalid_media')) invalidMedia()
@@ -65,20 +91,18 @@ export async function collectMedia(run: Run, dir: string, request: SceneRequest,
     }
   } else {
     if (report.actualTime === undefined || !report.duration || report.actualTime >= report.duration) invalidMedia()
-    const at = request.at === 'end' ? report.duration - 1 / 30 : request.at!
-    if (report.actualTime > at + 1e-9 || at - report.actualTime >= 1 / 30) invalidMedia()
+    if (request.at === undefined || report.actualTime !== frameTime(request.at, report.duration)) invalidMedia()
   }
   const final = request.preset === 'final'
   const size = { width: final ? 1920 : 1280, height: final ? 1080 : 720 }
   if (request.action === 'render') {
     const bytes = await output('video.mp4')
-    const checked = await run({ action: 'verify', preset: request.preset }, bytes)
-    const facts = await reportFrom(checked)
-    if (facts.diagnostics.length || facts.fps !== 30 || !facts.duration || facts.duration !== report.duration ||
-        facts.width !== size.width || facts.height !== size.height) invalidMedia()
-    Object.assign(report, size, { duration: facts.duration, fps: facts.fps })
+    const verification = await verifyVideo(run, bytes, request.preset, report.duration!, reviews)
+    const { out: checked, facts } = verification
+    Object.assign(report, size, { duration: facts.duration, fps: facts.fps, audio: facts.audio })
     artifacts.push(await save(dir, 'video.mp4', 'video', bytes, size.width, size.height))
     artifacts.push(await png(dir, 'poster.png', 'poster', await bounded(join(checked, 'poster.png'), 16 * 1024 ** 2), facts))
+    return { report, artifacts, verification }
   } else if (request.action === 'decode') {
     if (report.width !== size.width || report.height !== size.height) invalidMedia()
     artifacts.push(await png(dir, 'frame.png', 'frame', await output('frame.png'), report))

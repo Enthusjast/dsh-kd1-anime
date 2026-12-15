@@ -11,6 +11,7 @@ export type Selection = Target & {
   action: 'select'; step: string; expectedVersion: number; batchId: string; inspectionId: string; measureId?: string
   reviewFrameId?: string; reviewedSha256: string; reviewedAt: number; question: string; explanation: string
   reasoning: string; observation: string; limitations: string; warningReason?: string
+  chapters?: { start: number; end: number; text: string }[]
 }
 export type Query = {
   action: 'describe'; experimentId: string; revision?: number; instanceId?: string; step?: string; batchId?: string
@@ -20,7 +21,7 @@ export type Execution =
   | { action: 'inspect'; source: string; sceneClass: string; times?: Moment[]; assets?: string[]; experimentId?: string;
       baseRevision?: number; baseInstanceId?: string; parameters?: Values; strategy?: Strategy }
   | Target & { action: 'frame'; at: Moment; preset?: Preset; videoSha256?: string }
-  | Target & { action: 'render'; preset?: Preset; background?: boolean; strategy?: Strategy }
+  | Target & { action: 'render'; preset?: Preset; background?: boolean; strategy?: Strategy; reviewFrames?: Moment[] }
   | Target & { action: 'measure'; at: number; quantities?: string[] }
 export type SceneCall = Execution | Selection | Query | { action: 'notes'; experimentId: string; step: string; expectedVersion: number }
 export type SceneRequest = {
@@ -32,6 +33,7 @@ export type SceneRequest = {
   sceneClass?: string
   assets?: string[]
   times?: Moment[]
+  reviewFrames?: Moment[]
   at?: Moment
   preset?: Preset
 }
@@ -68,6 +70,7 @@ export type Report = {
   layout: 'passed' | 'issues' | 'skipped_3d' | 'unchecked'
   timeline: number[]; checkedAt: number[]; sampledAt?: number[]; diagnostics: Diagnostic[]
   partial?: boolean; duration?: number; actualTime?: number; width?: number; height?: number; fps?: number
+  audio?: boolean; reviewTimes?: (number | null)[]
 }
 
 const schema = JSON.parse(readFileSync(new URL('../../protocol/scenes/v1.json', import.meta.url), 'utf8'))
@@ -104,7 +107,7 @@ export function parseCall(value: unknown): SceneCall {
     const detail = issue?.keyword === 'required' ? `缺少 ${issue.params.missingProperty}` :
       issue?.keyword === 'additionalProperties' ? `不接受字段 ${String(issue.params.additionalProperty).slice(0, 64)}` :
         `${issue?.instancePath || '参数'} ${issue?.message ?? '无效'}`
-    if (action === 'select') invalid(`select：${detail}。用 frame 返回的 reviewTarget，另填 step、expectedVersion、question、explanation、reasoning、observation、limitations。不猜摘要，不重复提交相同失败请求。`)
+    if (action === 'select') invalid(`select：${detail}。静图用 reviewTarget，视频用 videoTarget，另填 step、expectedVersion、question、explanation、reasoning、observation、limitations。不猜摘要，不重复提交相同失败请求。`)
     invalid(`${action}：${detail}。请核对该操作的字段、类型和取值范围。`)
   }
   if (value.action === 'describe' && (value.step && Object.keys(value).some(k => !['action', 'experimentId', 'step'].includes(k)) ||
@@ -120,10 +123,32 @@ export function invalidMedia(): never {
   throw new Failure('invalid_media', '场景产物缺失、损坏或不符合请求。没有发布本次输出。')
 }
 
+// Compare seconds as Python's bisect does. Multiplying by 30 and simply
+// flooring rounds some exact boundaries down, and near-boundaries up.
+export function frameTime(at: Moment, duration: number) {
+  if (at === 'end') return (Math.round(duration * 30) - 1) / 30
+  const tick = Math.round(at * 30)
+  return (tick / 30 > at ? tick - 1 : tick) / 30
+}
+
+export function reviewTimes(times: Moment[], duration: number) {
+  if (times.some(at => at !== 'end' && at >= duration)) {
+    throw new Failure('time_out_of_range', `reviewFrames 数值须小于片长 ${duration} 秒，末帧请用 end。`)
+  }
+  return [...new Set(times.map(at => frameTime(at, duration)))]
+}
+
 export function validateReport(value: unknown, request?: SceneRequest): Report {
   if (!validReport(value) || (value.layout === 'skipped_3d' && value.checkedAt.length) ||
       (value.layout === 'passed' && (!value.checkedAt.length || value.diagnostics.length)) ||
       (value.layout === 'issues' && !value.diagnostics.length) || (value.partial && value.duration !== undefined)) invalidMedia()
+  if (request?.action === 'verify' && !value.diagnostics.length) {
+    const { duration, audio, reviewTimes: slots } = value
+    if (!duration || Math.round(duration * 30) / 30 !== duration || typeof audio !== 'boolean' || value.fps !== 30 ||
+        value.actualTime !== Math.floor(Math.round(duration * 30) / 2) / 30 || value.layout !== 'unchecked') invalidMedia()
+    const times = request.reviewFrames ? reviewTimes(request.reviewFrames, duration) : []
+    if ((slots?.length ?? 0) !== times.length || slots?.some((at, i) => at !== null && at !== times[i])) invalidMedia()
+  } else if (value.reviewTimes !== undefined || (value.audio !== undefined && request?.action !== 'render')) invalidMedia()
   const coverage = value.temporalCoverage
   if (coverage) {
     const skipped = value.layout === 'skipped_3d'

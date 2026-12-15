@@ -5,11 +5,12 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { config, root } from '../src/config.js'
+import { digest } from '../src/results/media.js'
 import { isolationAvailable } from '../src/runtime/capability.js'
 import { scene } from '../src/scenes/index.js'
-import { parseCall, validateReport } from '../src/scenes/protocol.js'
+import { frameTime, parseCall, validateReport } from '../src/scenes/protocol.js'
 import { declarations, instance } from '../src/scenes/parameters.js'
 
 const python = join(root, 'python/.venv/bin/python')
@@ -30,6 +31,45 @@ it('accepts only named quantities and bounded instants on an existing revision',
     { quantities: [] }, { quantities: ['a', 'a'] }, { quantities: ['a()'] }, { quantities: ['a'.repeat(65)] },
     { quantities: Array.from({ length: 17 }, (_, i) => `q${i}`) }, { action: 'frame', quantities: ['speed'] },
   ]) expect(() => parseCall({ ...call, ...patch })).toThrow()
+})
+
+it('bounds review requests, deduplicates logical ticks and rejects misattributed verification slots', () => {
+  const render = { action: 'render', experimentId: id, revision: 1, reviewFrames: [0, 0, .01, 'end'] }
+  expect(parseCall(render)).toEqual(render)
+  for (const reviewFrames of [[], [0, 1, 2, 3, 4], [20], [-1], [NaN], [Infinity], ['0'], [null], [false], {}]) {
+    expect(() => parseCall({ ...render, reviewFrames })).toThrow()
+  }
+  expect(() => parseCall({ ...call, reviewFrames: [0] })).toThrow()
+  expect(() => parseCall({ ...render, action: 'frame', at: 0 })).toThrow()
+  for (let tick = 1; tick < 600; tick++) {
+    expect(frameTime(tick / 30, 20)).toBe(tick / 30)
+    expect(frameTime(tick / 30 * (1 - Number.EPSILON), 20)).toBe((tick - 1) / 30)
+  }
+  const request = { action: 'verify' as const, reviewFrames: [0, .01, 'end' as const] }
+  const movie = { layout: 'unchecked', timeline: [], checkedAt: [], diagnostics: [], fps: 30, duration: 1,
+    actualTime: .5, width: 1280, height: 720, audio: false, reviewTimes: [0, 29 / 30] }
+  expect(validateReport(movie, request)).toEqual(movie)
+  expect(validateReport({ ...movie, reviewTimes: [null, 29 / 30] }, request).reviewTimes).toEqual([null, 29 / 30])
+  for (const patch of [{ audio: 1 }, { audio: undefined }, { actualTime: 0 }, { reviewTimes: [0] },
+    { reviewTimes: [0, 1] }, { reviewTimes: [0, 0, 29 / 30] }, { reviewTimes: [0, 'frame.png'] }]) {
+    expect(() => validateReport({ ...movie, ...patch }, request)).toThrow()
+  }
+  expect(() => validateReport(movie, { action: 'render' })).toThrow()
+  expect(() => validateReport(movie, { ...request, reviewFrames: [1] })).toThrow(/片长/)
+})
+
+it('only accepts bounded chapter objects on a selection', () => {
+  const batchId = '00000000-1111-2222-3333-444444444444'
+  const chapter = { start: 0, end: 1, text: '同步释放' }
+  const select = { action: 'select', experimentId: id, revision: 1, inspectionId: batchId, batchId, reviewedAt: 0,
+    reviewedSha256: 'a'.repeat(64), step: 'start', expectedVersion: 0, question: '何时？', explanation: '同步。',
+    reasoning: '同一时钟。', observation: '两球静止。', limitations: '首帧。', chapters: [chapter] }
+  expect(parseCall(select)).toEqual(select)
+  for (const chapters of [[], Array(13).fill(chapter), [{ ...chapter, path: 'x' }], [{ ...chapter, end: 21 }],
+    [{ ...chapter, start: -1 }], [{ ...chapter, text: ' ' }], [{ ...chapter, text: '文'.repeat(141) }]]) {
+    expect(() => parseCall({ ...select, chapters })).toThrow()
+  }
+  expect(() => parseCall({ ...call, chapters: [chapter] })).toThrow()
 })
 
 it('validates numerical evidence separately from visual reports, even if the worker forges output', () => {
@@ -66,7 +106,8 @@ it('extracts only top-level literal controls and rejects undeclared, nonfinite o
   for (const code of [`# ${control.replace('\n', ' ')}`, `'''\n${control}\n'''`, 'def lesson():\n    ' + control,
     control.replace('default=1', 'default=f()'), control.replace('unit=', 'missing=')]) expect(controls(code)).toEqual([])
   expect(() => controls(control + '\n' + control)).toThrow(/重复/)
-  for (const values of [{ other: 1 }, { length: 4.01 }, { length: 10 }, { length: 0 }, { length: NaN }]) {
+  const invalidValues: Record<string, number>[] = [{ other: 1 }, { length: 4.01 }, { length: 10 }, { length: 0 }, { length: NaN }]
+  for (const values of invalidValues) {
     expect(() => instance(schema, values)).toThrow()
   }
   const inspect = { action: 'inspect', source: 'x.py', sceneClass: 'X' }
@@ -92,6 +133,79 @@ it('does not attribute motion checks to old or partial evidence, numerical reads
 
 const available = await isolationAvailable(python)
 if (!available && process.env.KD1_REQUIRE_ISOLATION !== '1') console.warn('未验收：此主机缺少原生场景 Linux 隔离环境。')
+it.skipIf(!available && process.env.KD1_REQUIRE_ISOLATION !== '1')('batches four review frames and repairs only missing ticks without re-encoding', async () => {
+  const ctx = new Context()
+  const processes = await ctx.plugin(LocalSubprocessRuntime)
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'kd1-reviews-')))
+  ctx.provide('workingDirectory', { host: () => undefined, ensure: async () => cwd })
+  ctx.provide('sandboxPolicy', { resolve: () => ({ workspaceRoot: cwd, mode: 'danger-full-access' }) })
+  const agent = { session: { id: 'reviews' }, ctx } as Agent
+  const settings = config({ python, pythonScenes: true })
+  const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+  onTestFinished(async () => {
+    spawn.mockRestore()
+    await processes.dispose()
+    await rm(cwd, { recursive: true, force: true })
+  })
+  const run = (input: unknown) => scene(ctx, agent, settings, parseCall(input), new AbortController().signal)
+  await writeFile(join(cwd, 'clock.py'), `from manimgx import Scene, Dot, LEFT, RIGHT
+class Clock(Scene):
+    def construct(self):
+        dot = Dot().shift(LEFT)
+        self.add(dot)
+        self.play(dot.animate.shift(2 * RIGHT), run_time=.3)
+        self.wait(1)
+`)
+  const { experimentId, revision } = await run({ action: 'inspect', source: 'clock.py', sceneClass: 'Clock' })
+  const render = { action: 'render', experimentId, revision, reviewFrames: [0, .119, .2, 'end'] }
+  const operations = () => spawn.mock.calls.map(([request]) => {
+    const stdin = request.stdio?.stdin
+    if (typeof stdin !== 'object' || !('data' in stdin)) throw Error('missing sandbox request')
+    return JSON.parse(String(stdin.data))
+  })
+  spawn.mockClear()
+  const movie = await run(render)
+  if (movie.action !== 'render' || !movie.reviewFrames) throw Error('missing verified review frames')
+  expect(operations().map(op => op.action)).toEqual(['render', 'verify'])
+  expect(movie.reviewFrames.map(f => f.actualTime)).toEqual([0, .1, .2, 1.3])
+  const { batchId, reviewFrames } = movie
+  const expected = reviewFrames.map(f => f.sha256)
+  // Force four independent decodes of these exact same MP4 bytes and ticks.
+  for (const frame of reviewFrames) await rm(join(cwd, frame.path))
+  spawn.mockClear()
+  const start = performance.now()
+  const singles = []
+  for (const at of render.reviewFrames) {
+    const frame = await run({ action: 'frame', experimentId, revision, at })
+    if (frame.action !== 'frame') throw Error('missing decoded frame')
+    singles.push(frame.artifacts[0]!)
+  }
+  const singleMs = performance.now() - start
+  expect(operations().map(op => op.action)).toEqual(['decode', 'decode', 'decode', 'decode'])
+  expect(singles.map(f => f.sha256)).toEqual(expected)
+  for (const frame of singles) await rm(join(cwd, frame.path))
+  spawn.mockClear()
+  const batchStart = performance.now()
+  const repaired = await run(render)
+  const batchMs = performance.now() - batchStart
+  if (repaired.action !== 'render' || !repaired.reviewFrames) throw Error('missing repaired frames')
+  expect(repaired).toMatchObject({ batchId, cached: true })
+  expect(operations().map(op => op.action)).toEqual(['verify'])
+  expect(repaired.reviewFrames.map(f => f.sha256)).toEqual(expected)
+  spawn.mockClear()
+  const cacheStart = performance.now()
+  const cached = await run(render)
+  const cachedMs = performance.now() - cacheStart
+  expect(cached).toMatchObject({ batchId, cached: true, reviewFrames: repaired.reviewFrames })
+  expect(operations()).toEqual([])
+  if (process.env.KD1_REVIEW_BENCHMARK) console.info({ singleMs, batchMs, cachedMs })
+  await rm(join(cwd, repaired.reviewFrames[1]!.path))
+  const partial = await run(render)
+  expect(partial).toMatchObject({ batchId, cached: true, reviewFrames: [repaired.reviewFrames[0],
+    { actualTime: .1, sha256: expected[1] }, repaired.reviewFrames[2], repaired.reviewFrames[3]] })
+  expect(operations()).toMatchObject([{ action: 'verify', reviewFrames: [.1] }])
+}, 30000)
+
 it.skipIf(!available && process.env.KD1_REQUIRE_ISOLATION !== '1')('measures only a fully inspected immutable snapshot, without instantiating or rendering it', async () => {
   const ctx = new Context()
   const processes = await ctx.plugin(LocalSubprocessRuntime)
@@ -125,6 +239,10 @@ def measure(t):
         'speed': {'value': 3 * t, 'unit': 'm/s', 'error': '±0.01'},
         'period': {'reason': '无周期', 'unit': 's'}}}
 `)
+  const guarded = (sha256: string, assets: Record<string, string>) => scene(ctx, agent, settings, parseCall(inspect),
+    new AbortController().signal, { sha256, assets })
+  await expect(guarded('0'.repeat(64), {})).rejects.toMatchObject({ code: 'source_changed' })
+  await expect(guarded(digest(await readFile(source)), { 'extra.json': 'a'.repeat(64) })).rejects.toMatchObject({ code: 'source_changed' })
   const partial = await run({ ...inspect, times: [0] })
   const { experimentId, revision } = partial
   const measure = { ...call, experimentId, revision }

@@ -10,6 +10,7 @@ import { config, root } from '../src/config.js'
 import { isolationAvailable } from '../src/runtime/capability.js'
 import { scene } from '../src/scenes/index.js'
 import { parseCall, validateReport } from '../src/scenes/protocol.js'
+import { declarations, instance } from '../src/scenes/parameters.js'
 
 const python = join(root, 'python/.venv/bin/python')
 const id = 'scene_' + 'a'.repeat(32)
@@ -52,6 +53,40 @@ it('validates numerical evidence separately from visual reports, even if the wor
   for (const patch of invalid) {
     expect(() => validateReport({ ...report, measurement: { ...measurement, ...patch } },
       { ...control, quantities: undefined })).toThrow()
+  }
+})
+
+it('extracts only top-level literal controls and rejects undeclared, nonfinite or off-grid overrides', () => {
+  const head = 'from dsh_kd1_anime.teaching import parameter\n'
+  const control = `length = parameter('length', default=1, minimum=0.25, maximum=9,\n    label='摆长', step=0.25, unit='m')`
+  const controls = (input: string) => declarations(Buffer.from(head + input))
+  const schema = controls(control)
+  expect(instance(schema, { length: 4 })).toMatchObject({ changed: ['length'], parameters: { length: 4 } })
+  expect(instance(schema).instanceId).not.toBe(instance(controls(control.replace("'m'", "'cm'"))).instanceId)
+  for (const code of [`# ${control.replace('\n', ' ')}`, `'''\n${control}\n'''`, 'def lesson():\n    ' + control,
+    control.replace('default=1', 'default=f()'), control.replace('unit=', 'missing=')]) expect(controls(code)).toEqual([])
+  expect(() => controls(control + '\n' + control)).toThrow(/重复/)
+  for (const values of [{ other: 1 }, { length: 4.01 }, { length: 10 }, { length: 0 }, { length: NaN }]) {
+    expect(() => instance(schema, values)).toThrow()
+  }
+  const inspect = { action: 'inspect', source: 'x.py', sceneClass: 'X' }
+  for (const parameters of [{ length: NaN }, { length: Infinity }, { length: '2+3' }, { 'x()': 2 }, {}, { length: true }]) {
+    expect(() => parseCall({ ...inspect, parameters })).toThrow()
+  }
+  for (const extra of [{ strategy: 'all' }, { baseInstanceId: 'f'.repeat(64) }]) expect(() => parseCall({ ...inspect, ...extra })).toThrow()
+  expect(() => parseCall({ ...call, parameters: { length: 4 } })).toThrow()
+})
+
+it('does not attribute motion checks to old or partial evidence, numerical reads or other strategies', () => {
+  const request = { action: 'inspect' as const, strategy: 'thorough' as const }
+  const coverage = { strategy: 'thorough', maxGap: 0, checkedFrames: 30, budgetExhausted: false, intervals: [], reasons: [] }
+  const sheet = { duration: 1, timeline: [0], layout: 'passed', diagnostics: [], checkedAt: [0], sampledAt: [0] }
+  expect(validateReport({ ...sheet, temporalCoverage: coverage }, request).temporalCoverage?.checkedFrames).toBe(30)
+  expect(() => validateReport(sheet, request)).toThrow()
+  expect(() => validateReport({ ...report, temporalCoverage: coverage }, { action: 'measure', at: 1, duration: 2 })).toThrow()
+  for (const extra of [{ strategy: 'fast' }, { checkedFrames: 31 }, { budgetExhausted: true }, { reasons: ['partial'] },
+    { reasons: ['skipped_3d'] }, { intervals: [{ first: 2, last: 1 }] }]) {
+    expect(() => validateReport({ ...sheet, temporalCoverage: { ...coverage, ...extra } }, request)).toThrow()
   }
 })
 

@@ -46,10 +46,26 @@ export function registerScene(ctx: Context, settings: PluginConfig, queue: Rende
   ctx.tools.register(defineTool({
     name: 'kd1_scene',
     description: disabled
-      ? `${disabled}，仅 describe 可查询历史。可解释或交付未执行的源码，禁止用 shell 绕过。`
-      : '用文件工具编写 ManimGX Python，inspect 冻结并检查源码；frame、render 和 measure 只接受检查过的修订。describe 只读历史。执行须通过本地隔离，禁止 shell 绕过。',
+      ? `${disabled}。describe 只读，主讲获写权限可 select 或 notes。只解释或交付未执行源码，禁止用 shell 绕过。`
+      : '编写 ManimGX .py，inspect 冻结参数与源码，frame/render/measure 用检查过的修订和实例。describe 只读；主讲实际读图、独立验算后方可 select，按需 notes。不允许 shell 绕过隔离。',
     parameters: {
-      action: { ...text, enum: ['inspect', 'frame', 'render', 'measure', 'describe'] },
+      action: { ...text, enum: ['inspect', 'frame', 'render', 'measure', 'describe', 'select', 'notes'] },
+      parameters: { type: 'object', additionalProperties: true, description: 'inspect：已声明的参数名到有限数值，如 {"length_m":9}。未覆盖项取默认值或指定实例。' },
+      baseInstanceId: { type: 'string', description: 'inspect：与 baseRevision 一起显式继承基准参数。' },
+      instanceId: { type: 'string', description: '多组参数时指定 inspect 返回的实例 ID。' },
+      strategy: { type: 'string', enum: ['fast', 'standard', 'thorough'], description: 'inspect/render 几何观察密度，默认 fast。' },
+      videoSha256: { type: 'string', description: 'frame：锁定特定视频。' },
+      operation: { type: 'string', enum: ['inspect', 'frame', 'render', 'measure'] },
+      limit: { type: 'integer', description: 'describe 每页 1–24 项。' }, cursor: { type: 'string' },
+      lightweight: { type: 'boolean', description: 'describe 列表不读取媒体，不作交付依据。' },
+      batchId: { type: 'string', description: 'describe 精确查询；select 选择帧或视频。' },
+      inspectionId: { type: 'string', description: '绑定同实例的检查批次。select 必填。' },
+      step: { type: 'string', description: '稳定步骤标识，小写字母开头，可含数字和连字符。describe 指定步骤时只另传 experimentId。' },
+      expectedVersion: { type: 'integer', description: 'select/notes：上次已选版本号，首次 select 用 0。' },
+      measureId: { type: 'string' }, reviewFrameId: { type: 'string', description: '选视频时提供从该视频解码的已看帧批次。' },
+      reviewedSha256: { type: 'string' }, reviewedAt: { type: 'number', description: '所看 PNG 的 actualTime。' },
+      question: { type: 'string' }, explanation: { type: 'string' }, reasoning: { type: 'string' },
+      observation: { type: 'string' }, limitations: { type: 'string' }, warningReason: { type: 'string' },
       source: { type: 'string', description: 'inspect：当前工作区内的相对 .py 路径，不允许链接。' },
       sceneClass: { type: 'string', description: 'inspect：单个入口类名。' },
       assets: { type: 'array', items: { type: 'string' }, description: 'inspect：已获 profile 批准的同目录素材文件名，最多 4 个。场景从 assets/ 读取。' },
@@ -67,10 +83,11 @@ export function registerScene(ctx: Context, settings: PluginConfig, queue: Rende
       if (!agent) throw new ToolContextUnavailableError('学习场景需要本地会话。')
       try {
         const args = parseCall(input)
-        if (args.action !== 'describe' && disabled) throw new Failure('execution_denied', `${disabled}。请直接解释或交付未执行的源码，禁止用 shell 绕过。`)
+        const execute = args.action !== 'describe' && args.action !== 'select' && args.action !== 'notes'
+        if (execute && disabled) throw new Failure('execution_denied', `${disabled}。请直接解释或交付未执行的源码，禁止用 shell 绕过。`)
         const run = async (control: AbortSignal) => {
           try {
-            if (args.action !== 'describe' && setup) {
+            if (execute && setup) {
               await workspace(ctx, agent, control)
               await setup.wait(control)
             }

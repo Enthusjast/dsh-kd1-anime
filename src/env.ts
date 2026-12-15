@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { config } from './config.js'
 import { PythonSetup } from './runtime/setup.js'
+import { workerIdentity } from './runtime/identity.js'
 import { isolationAvailable, isolationPlatform } from './runtime/capability.js'
 
 function invoke(file: string, args: string[], cwd: string) {
@@ -49,6 +50,10 @@ if (command === 'setup' && !isolationPlatform()) {
     const ready = await isolationAvailable(python)
     console.log('用户场景隔离：' + (ready ? '可用，仍需 profile 显式启用 pythonScenes 和本地写入授权。' : '不可用，禁止执行用户源码。'))
     if (!ready) process.exitCode = 1
+    else {
+      console.log('环境指纹：', await workerIdentity(python))
+      console.log('kd1_scene: inspect (parameters, fast/standard/thorough), frame, render, measure, describe, select, notes')
+    }
   } finally { rmSync(cwd, { recursive: true, force: true }) }
 } else {
   console.error('kd1-env setup | doctor [绝对路径/python]')

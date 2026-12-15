@@ -11,16 +11,21 @@ import { workspace } from '../runtime/index.js'
 import { isolate } from '../runtime/isolation.js'
 import { isolationAvailable, isolationPlatform } from '../runtime/capability.js'
 import { collectMedia, type Run } from './media.js'
-import { evidence, type SceneCall, type SceneRequest } from './protocol.js'
-import { batchKey, batches, commit, describe, files, findSource, mediaBytes, numbers, sceneId, snapshot, sourceBytes,
+import { evidence, type Execution, type SceneCall, type SceneRequest } from './protocol.js'
+import { declarations, instance } from './parameters.js'
+import { describe } from './history.js'
+import { saveLesson } from './selection.js'
+import { batchKey, batches, commit, files, findSource, fullInspection, mediaBytes, numbers, readiness, sceneId, snapshot, sourceBytes,
   type Batch, type Snapshot, type Source } from './store.js'
 
-function result(cwd: string, experimentId: string, snap: Snapshot, batch: Batch, cached: boolean) {
+function result(cwd: string, experimentId: string, snap: Snapshot, batch: Batch, cached: boolean, inspection?: Batch) {
   const artifacts = files(cwd, snap, batch)
   return {
     action: batch.action, experimentId, revision: snap.number, ...snap.meta,
     snapshotPath: relative(cwd, join(snap.dir, 'scene.py')), batchId: batch.id,
-    ...batch.options, ...evidence(batch.report), cached, artifacts,
+    ...batch.options, ...evidence(batch.report), cached, artifacts, readiness: readiness(batch, inspection),
+    ...(inspection && { inspectionCoverage: inspection.report.temporalCoverage ?? 'unknown',
+      inspectionLayout: inspection.report.layout, inspectionDiagnostics: inspection.report.diagnostics }),
     provenance: batch.action === 'measure' ? 'scene_calculation' : batch.options.video ? 'decoded_video' : 'source_snapshot',
     review: batch.action === 'measure' ? '场景计算值，未经独立验算，不代表数学证明。' :
       '布局和时间线为场景侧采样报告；仅媒体经过独立解码校验，不代表数学证明或视觉复核。',
@@ -39,7 +44,7 @@ async function matchingBatch(history: Batch[], action: Batch['action'], key: str
   }
 }
 
-async function runScene(cwd: string, ctx: Context, agent: Agent, settings: PluginConfig, args: Exclude<SceneCall, {action: 'describe'}>, signal: AbortSignal) {
+async function runScene(cwd: string, ctx: Context, agent: Agent, settings: PluginConfig, args: Execution, signal: AbortSignal) {
   const check = async () => {
     signal.throwIfAborted()
     if (await workspace(ctx, agent, signal) !== cwd) throw new Failure('permission_denied', '工作区已切换。')
@@ -89,33 +94,59 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
       await approved(join(current.dir, 'assets'), meta.source, name, sha)
     }
   }
-  const history = current ? await batches(current) : []
-  let options: Batch['options']
+  let history = current ? await batches(current) : []
+  let options: Batch['options'] = {}
+  let inspection: Batch | undefined
   let duration: number | undefined
+  let changes = {}
   if (inspect) {
-    options = args.times ? { times: args.times } : {}
-  } else if (args.action === 'measure') {
-    const full = history.find(batch => batch.action === 'inspect' && batch.artifacts.length &&
-      batch.artifacts.every(item => item.kind === 'storyboard') && batch.report.sampledAt?.length &&
-      !batch.report.partial && batch.report.layout !== 'unchecked' && batch.report.duration)
-    duration = full?.report.duration
-    if (!duration) throw new Failure('inspection_required', '此修订缺少完整检查。请重新 inspect，省略 times 或加入 end。')
-    if (args.at > duration) throw new Failure('time_out_of_range', `场景计算时刻须在 0 到 ${duration} 秒之间。`)
-    options = { at: args.at, ...(args.quantities && { quantities: args.quantities }) }
-  } else {
-    if (!history.some(batch => batch.action === 'inspect' && batch.artifacts.length)) {
-      invalid('修订没有有效分镜，请修正源码并重新 inspect。')
+    const controls = declarations(code)
+    let base
+    if (args.baseInstanceId && parent) {
+      const previous = parent.number === current?.number ? history : await batches(parent)
+      base = previous.find(b => b.options.instanceId === args.baseInstanceId && fullInspection(b))?.options.parameters
+      if (!base || declarations(parent.code).some(c => !controls.some(next => c.name === next.name && next.unit === c.unit))) {
+        invalid('基准参数实例不存在、缺少完整检查或单位已改变。')
+      }
     }
-    options = { preset: args.preset ?? 'draft' }
+    const { instanceId, parameters, ...comparison } = instance(controls, args.parameters, base)
+    changes = comparison
+    if (instanceId) options = { instanceId, parameters }
+    if (args.times) options.times = args.times
+    options.strategy = args.strategy ?? 'fast'
+  } else {
+    const inspections = history.filter(b => b.action === 'inspect' && b.artifacts.length)
+    const identities = new Set(inspections.map(b => b.options.instanceId))
+    if (!args.instanceId && identities.size > 1) invalid('此修订有多组参数。请用 describe 查找并指定 instanceId。')
+    const id = args.instanceId ?? inspections[0]?.options.instanceId
+    history = history.filter(b => b.options.instanceId === id)
+    const candidates = inspections.filter(b => b.options.instanceId === id)
+    inspection = args.inspectionId ? candidates.find(b => b.id === args.inspectionId) :
+      candidates.find(fullInspection) ?? candidates[0]
+    if (!inspection) invalid('此修订或参数实例没有匹配的有效分镜，请重新 inspect。')
+    if (id) options = { instanceId: id, parameters: inspection.options.parameters }
+    options.inspectionId = inspection.id
+    if (args.action === 'measure') {
+      if (!fullInspection(inspection)) throw new Failure('inspection_required', '此修订缺少完整检查。请重新 inspect，省略 times 或加入 end。')
+      duration = inspection.report.duration!
+      if (args.at > duration) throw new Failure('time_out_of_range', `场景计算时刻须在 0 到 ${duration} 秒之间。`)
+      options.at = args.at
+      if (args.quantities) options.quantities = args.quantities
+    } else {
+      options.preset = args.preset ?? 'draft'
+      if (args.action === 'render') options.strategy = args.strategy ?? 'fast'
+    }
   }
   let input = code
-  let request: SceneRequest = { action: args.action, sceneClass: meta.sceneClass, ...options, duration,
+  const { instanceId: _id, inspectionId: _basis, ...worker } = options
+  let request: SceneRequest = { action: args.action, sceneClass: meta.sceneClass, ...worker, duration,
     ...(assets.size && { assets: [...assets.keys()] }) }
   if (args.action === 'frame') {
     options.at = args.at
     request.at = args.at
     const movie = history.find(item => item.action === 'render' && (args.preset === undefined || args.preset === item.options.preset) &&
-      item.artifacts.some(a => a.kind === 'video'))
+      item.artifacts.some(a => a.kind === 'video' && (!args.videoSha256 || a.sha256 === args.videoSha256)))
+    if (args.videoSha256 && !movie) invalid('找不到匹配此修订、参数和清晰度的视频摘要。')
     if (movie && current) {
       const video = movie.artifacts.find(a => a.kind === 'video')!
       input = await mediaBytes(current, movie, video)
@@ -130,7 +161,7 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
     if (hit) {
       if (!await isolationAvailable(settings.python)) throw new Failure('execution_denied', '隔离环境不可用，仅可通过 describe 查询历史。')
       await check()
-      return result(cwd, experimentId, current, hit, true)
+      return { ...result(cwd, experimentId, current, hit, true, inspection), ...changes }
     }
   }
   const attempts = await directory(join(root, 'attempts'), true)
@@ -159,7 +190,7 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
       for (const [name, bytes] of assets) await writeFile(join(saved, name), bytes, { mode: 0o400, flag: 'wx', signal })
     }
     const published = await commit(dir, attempt, code, meta, parent, current, batch, check)
-    return result(cwd, experimentId, published, batch, false)
+    return { ...result(cwd, experimentId, published, batch, false, inspection), ...changes }
   } finally {
     await directory(attempts)
     await rm(attempt, { recursive: true, force: true })
@@ -168,7 +199,19 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
 
 export async function scene(ctx: Context, agent: Agent, settings: PluginConfig, args: SceneCall, signal: AbortSignal) {
   try {
-    if (args.action === 'describe') return await describe(await workspace(ctx, agent, signal, true), args)
+    if (args.action === 'describe') {
+      const cwd = await workspace(ctx, agent, signal, true)
+      const history = await describe(cwd, args, signal)
+      if (await workspace(ctx, agent, signal, true) !== cwd) throw new Failure('permission_denied', '工作区已切换。')
+      return history
+    }
+    if (args.action === 'select' || args.action === 'notes') {
+      if (agent.session.header.delegationDepth) throw new Failure('permission_denied', '仅主讲可以选择版本和导出笔记。')
+      const cwd = await workspace(ctx, agent, signal)
+      return await saveLesson(cwd, args, async () => {
+        if (await workspace(ctx, agent, signal) !== cwd) throw new Failure('permission_denied', '工作区已切换。')
+      })
+    }
     if (!settings.pythonScenes || !isolationPlatform()) throw new Failure('execution_denied', '未授权或平台不支持原生 Python 隔离执行。仅可查询历史或交付未运行的源码。')
     const deadline = AbortSignal.timeout(args.action === 'measure' ? Math.min(settings.timeoutMs, 10000) : settings.timeoutMs)
     const revoked = new AbortController()

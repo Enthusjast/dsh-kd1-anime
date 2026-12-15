@@ -1,16 +1,31 @@
 import { readFileSync } from 'node:fs'
 import { Ajv } from 'ajv'
 import { Failure, invalid } from '../contracts.js'
+import type { Values } from './parameters.js'
 
 export type Moment = number | 'end'
 export type Preset = 'draft' | 'final'
-export type SceneCall =
-  | { action: 'inspect'; source: string; sceneClass: string; times?: Moment[]; assets?: string[]; experimentId?: string; baseRevision?: number }
-  | { action: 'frame'; experimentId: string; revision: number; at: Moment; preset?: Preset }
-  | { action: 'render'; experimentId: string; revision: number; preset?: Preset; background?: boolean }
-  | { action: 'describe'; experimentId: string; revision?: number }
-  | { action: 'measure'; experimentId: string; revision: number; at: number; quantities?: string[] }
+export type Strategy = 'fast' | 'standard' | 'thorough'
+type Target = { experimentId: string; revision: number; instanceId?: string; inspectionId?: string }
+export type Selection = Target & {
+  action: 'select'; step: string; expectedVersion: number; batchId: string; inspectionId: string; measureId?: string
+  reviewFrameId?: string; reviewedSha256: string; reviewedAt: number; question: string; explanation: string
+  reasoning: string; observation: string; limitations: string; warningReason?: string
+}
+export type Query = {
+  action: 'describe'; experimentId: string; revision?: number; instanceId?: string; step?: string; batchId?: string
+  operation?: 'inspect' | 'frame' | 'render' | 'measure'; limit?: number; cursor?: string; lightweight?: boolean
+}
+export type Execution =
+  | { action: 'inspect'; source: string; sceneClass: string; times?: Moment[]; assets?: string[]; experimentId?: string;
+      baseRevision?: number; baseInstanceId?: string; parameters?: Values; strategy?: Strategy }
+  | Target & { action: 'frame'; at: Moment; preset?: Preset; videoSha256?: string }
+  | Target & { action: 'render'; preset?: Preset; background?: boolean; strategy?: Strategy }
+  | Target & { action: 'measure'; at: number; quantities?: string[] }
+export type SceneCall = Execution | Selection | Query | { action: 'notes'; experimentId: string; step: string; expectedVersion: number }
 export type SceneRequest = {
+  parameters?: Values
+  strategy?: Strategy
   action: 'inspect' | 'frame' | 'render' | 'measure' | 'verify' | 'decode' | 'png'
   quantities?: string[]
   duration?: number
@@ -41,6 +56,11 @@ const hints = {
 }
 export type Diagnostic = { code: keyof typeof hints; time?: number; sourceLine?: number }
 export type Report = {
+  temporalCoverage?: {
+    strategy: Strategy; checkedFrames: number; maxGap: number; budgetExhausted: boolean; reasons: string[]
+    intervals: { code: string; kind: string; objects: number[]; first: number; last: number; representative: number
+      hits: number; severity: string; boundary: boolean; intentional: boolean; focus: string }[]
+  }
   measurement?: {
     physicalTime: number; method: string; conditions: string
     values: Record<string, { unit: string; value: number; error?: string } | { unit: string; reason: string }>
@@ -69,7 +89,9 @@ export function parseCall(value: unknown): SceneCall {
       throw new Failure('time_out_of_range', hints.time_out_of_range)
     }
   }
-  if (!validCall(value)) invalid('场景操作或字段无效。inspect 需要源码与入口；frame、render、measure 需要实验 ID 和修订号，measure 的 at 必须是秒数。')
+  if (!validCall(value)) invalid('场景操作或字段无效。inspect 需要源码与入口；frame、render、measure 需要实验 ID 和修订号。select 和 notes 需要步骤与上次选择版本。')
+  if (value.action === 'describe' && (value.step && Object.keys(value).some(k => !['action', 'experimentId', 'step'].includes(k)) ||
+      value.batchId && (value.cursor || value.lightweight || value.limit))) invalid('步骤和精确批次查询不能使用轻量分页。')
   if (value.action === 'inspect' && value.source.split('/').some(part => !part || part === '.' || part === '..')) {
     invalid('source 必须是工作区内相对 .py 路径。')
   }
@@ -84,6 +106,19 @@ export function validateReport(value: unknown, request?: SceneRequest): Report {
   if (!validReport(value) || (value.layout === 'skipped_3d' && value.checkedAt.length) ||
       (value.layout === 'passed' && (!value.checkedAt.length || value.diagnostics.length)) ||
       (value.layout === 'issues' && !value.diagnostics.length) || (value.partial && value.duration !== undefined)) invalidMedia()
+  const coverage = value.temporalCoverage
+  if (coverage) {
+    const skipped = value.layout === 'skipped_3d'
+    if (value.layout === 'unchecked' || coverage.strategy !== (request?.strategy ?? (request ? 'fast' : coverage.strategy)) ||
+        (request && request.action !== 'inspect' && request.action !== 'render') ||
+        skipped !== coverage.reasons.includes('skipped_3d') || Boolean(value.partial) !== coverage.reasons.includes('partial') ||
+        coverage.budgetExhausted !== coverage.reasons.includes('budget') ||
+        (skipped ? coverage.checkedFrames || coverage.intervals.length : !coverage.checkedFrames && coverage.strategy !== 'fast') ||
+        (coverage.intervals.length && value.layout !== 'issues') ||
+        coverage.checkedFrames > Math.round((value.duration ?? 20) * 30) ||
+        coverage.intervals.some(i => i.first > i.representative || i.representative > i.last ||
+          i.last > (value.duration ?? 20) || i.hits > coverage.checkedFrames)) invalidMedia()
+  } else if (request?.strategy && value.layout !== 'unchecked') invalidMedia()
   if (request?.action === 'measure') {
     const { measurement, diagnostics } = value
     if (!measurement) {
@@ -108,7 +143,7 @@ export function validateReport(value: unknown, request?: SceneRequest): Report {
 export function evidence(report: Report) {
   const { layout, checkedAt, diagnostics, ...details } = report
   return {
-    ...details, layout: { status: layout, checkedAt },
+    ...details, temporalCoverage: report.temporalCoverage ?? 'unknown', layout: { status: layout, checkedAt },
     diagnostics: diagnostics.map(item => ({ ...item, hint: hints[item.code] })),
     status: diagnostics.length || layout === 'issues' ? 'needs_revision' : 'ok',
   }

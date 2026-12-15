@@ -6,7 +6,8 @@ import { expect, it, onTestFinished } from 'vitest'
 import { config } from '../src/config.js'
 import { digest } from '../src/results/media.js'
 import { parseCall, validateReport } from '../src/scenes/protocol.js'
-import { batches, commit, describe, numbers, sceneId, snapshot, sourceBytes, type Batch, type Source } from '../src/scenes/store.js'
+import { batches, commit, numbers, sceneId, snapshot, sourceBytes, type Batch, type Source } from '../src/scenes/store.js'
+import { describe } from '../src/scenes/history.js'
 
 it('directs legacy experiment IDs to migration before touching any workspace files', async () => {
   const experimentId = 'exp_' + randomUUID()

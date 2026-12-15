@@ -2,7 +2,8 @@ import { readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 import { Failure, invalid } from '../contracts.js'
 import { bounded, digest, directory, hasCode } from '../results/media.js'
-import { parseCall, rejectLegacy, validateReport, type Report, type SceneCall } from './protocol.js'
+import { parseCall, validateReport, type Report, type Strategy } from './protocol.js'
+import { declarations, instance, type Values } from './parameters.js'
 
 export type Source = {
   protocol: 1; source: string; sceneClass: string; sha256: string; environment: string; baseRevision?: number
@@ -13,7 +14,8 @@ export type Artifact = {
 }
 export type Batch = {
   id: string; createdAt: number; key: string; action: 'inspect' | 'render' | 'frame' | 'measure'; snapshot: string; report: Report
-  options: { times?: (number | 'end')[]; at?: number | 'end'; quantities?: string[]; preset?: 'draft' | 'final'; video?: string }
+  options: { times?: (number | 'end')[]; at?: number | 'end'; quantities?: string[]; preset?: 'draft' | 'final'; video?: string
+    strategy?: Strategy; instanceId?: string; parameters?: Values; inspectionId?: string }
   artifacts: Artifact[]
 }
 export type Snapshot = { dir: string; number: number; meta: Source; code: Buffer; hash: string }
@@ -35,7 +37,7 @@ function corrupted(): never {
   throw new Failure('invalid_revision', '源码修订或检查记录损坏，不能据此执行或交付。')
 }
 
-async function record<T>(file: string) {
+export async function record<T>(file: string) {
   const bytes = await bounded(file, 131072)
   try {
     const { body, checksum } = JSON.parse(bytes.toString('utf8'))
@@ -44,7 +46,7 @@ async function record<T>(file: string) {
   } catch { corrupted() }
 }
 
-async function save(file: string, body: Source | Batch) {
+export async function save(file: string, body: object) {
   await writeFile(file, JSON.stringify({ body, checksum: digest(JSON.stringify(body)) }), { flag: 'wx', mode: 0o600 })
 }
 
@@ -84,6 +86,7 @@ export async function batches(snap: Snapshot) {
   const folder = await directory(join(snap.dir, 'results'))
   const entries = await readdir(folder, { withFileTypes: true })
   const result: Batch[] = []
+  let controls: ReturnType<typeof declarations> | undefined
   for (const entry of entries) {
     if (!entry.isDirectory() || !/^[0-9a-f-]{36}$/.test(entry.name)) continue
     const batch = await record<Batch>(join(folder, entry.name, 'batch.json'))
@@ -92,20 +95,34 @@ export async function batches(snap: Snapshot) {
         !Array.isArray(batch.artifacts) || batch.artifacts.length > 6 || !batch.options ||
         batch.artifacts.some(a => !a || !/^(?:sheet(?:-[2-6])?|poster|frame)\.png$|^video\.mp4$/.test(a.file) ||
           !/^[0-9a-f]{64}$/.test(a.sha256) || !['storyboard', 'video', 'poster', 'frame'].includes(a.kind))) corrupted()
-    const { video, ...options } = batch.options
-    if (Object.keys(options).some(key => !['times', 'at', 'quantities', 'preset'].includes(key))) corrupted()
+    const { video, parameters, instanceId, inspectionId, ...options } = batch.options
+    if (Object.keys(options).some(key => !['times', 'at', 'quantities', 'preset', 'strategy'].includes(key))) corrupted()
     if (video !== undefined && (batch.action !== 'frame' || typeof video !== 'string' || !/^[a-f0-9]{64}$/.test(video))) corrupted()
+    if (parameters !== undefined || instanceId !== undefined) {
+      controls ??= declarations(snap.code)
+      if (!parameters || !instanceId || typeof parameters !== 'object' || Array.isArray(parameters) ||
+          Object.keys(parameters).length !== controls.length || Object.values(parameters).some(v => !Number.isFinite(v)) ||
+          instance(controls, parameters).instanceId !== instanceId) corrupted()
+    }
     parseCall(batch.action === 'inspect'
       ? { ...options, action: batch.action, source: snap.meta.source, sceneClass: snap.meta.sceneClass }
-      : { ...options, action: batch.action, experimentId: basename(dirname(snap.dir)), revision: snap.number })
+      : { ...options, action: batch.action, experimentId: basename(dirname(snap.dir)), revision: snap.number, ...(inspectionId && { inspectionId }) })
+    if ((batch.action === 'inspect' && inspectionId !== undefined) ||
+        (batch.artifacts.length || batch.action === 'measure') && batch.key !== batchKey(snap.meta, batch.action, batch.options, batch.report?.duration)) corrupted()
     if (batch.action === 'measure') {
-      const duration = batch.report?.duration
-      if (batch.artifacts.length || !batch.report?.measurement || batch.key !== batchKey(snap.meta, batch.action, options, duration)) corrupted()
-      validateReport(batch.report, { action: batch.action, ...options, duration })
-    } else validateReport(batch.report)
+      if (batch.artifacts.length || !batch.report?.measurement) corrupted()
+      validateReport(batch.report, { action: batch.action, ...options, duration: batch.report.duration })
+    } else validateReport(batch.report, { action: batch.action, ...options })
     result.push(batch)
   }
-  return result.sort((a, b) => b.createdAt - a.createdAt)
+  const inspections = new Map(result.filter(b => b.action === 'inspect').map(b => [b.id, b]))
+  for (const b of result) {
+    if (b.options.inspectionId !== undefined) {
+      const basis = inspections.get(b.options.inspectionId)
+      if (!basis?.artifacts.length || basis.options.instanceId !== b.options.instanceId) corrupted()
+    }
+  }
+  return result.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id, 'en'))
 }
 
 export function files(cwd: string, snap: Snapshot, batch: Batch) {
@@ -167,42 +184,21 @@ export async function commit(dir: string, attempt: string, code: Buffer, meta: S
   return live
 }
 
-export async function describe(cwd: string, args: Extract<SceneCall, { action: 'describe' }>) {
-  const { experimentId } = args
-  rejectLegacy(experimentId)
-  const dir = await directory(join(cwd, 'kd1-experiments', experimentId))
-  const revisions = await numbers(dir)
-  let n = args.revision ?? revisions[0]
-  // Without an explicit selection, a broken or partial inspection must not displace a usable revision.
-  if (!args.revision) {
-    for (const candidate of revisions) {
-      const history = await batches(await snapshot(dir, candidate))
-      if (history.some(b => b.action === 'inspect' && !b.report.partial && !b.report.diagnostics.length && b.artifacts.length)) {
-        n = candidate
-        break
-      }
-    }
-  }
-  if (!n) invalid('该实验没有已保存的修订。')
-  const info = { action: args.action, experimentId, revision: n, revisions: revisions.slice(0, 100), total: revisions.length }
-  const snap = await snapshot(dir, n)
-  const history = await batches(snap)
-  const results = []
-  for (const batch of history.slice(0, 12)) {
-    const artifacts = files(cwd, snap, batch)
-    for (const item of artifacts) {
-      try { await mediaBytes(snap, batch, batch.artifacts[item.index - 1]!) }
-      catch (error) {
-        if (!hasCode(error, 'ENOENT', 'invalid_media', 'invalid_file')) throw error
-        Object.assign(item, { unavailable: true })
-      }
-    }
-    results.push({ id: batch.id, action: batch.action, options: batch.options,
-      ...(batch.report.duration !== undefined && { duration: batch.report.duration }),
-      ...(batch.action === 'measure' && { provenance: 'scene_calculation', measurement: batch.report.measurement }),
-      layout: batch.report.layout,
-      checkedAt: batch.report.checkedAt, partial: batch.report.partial === true,
-      diagnostics: batch.report.diagnostics, artifacts })
-  }
-  return { ...info, ...snap.meta, snapshotPath: relative(cwd, join(snap.dir, 'scene.py')), results, totalResults: history.length }
+export function fullInspection(b: Batch) {
+  return b.action === 'inspect' && !b.report.partial && b.report.duration && b.report.sampledAt?.length &&
+    b.report.layout !== 'unchecked' && b.artifacts.length && b.artifacts.every(a => a.kind === 'storyboard')
+}
+
+export function readiness(batch: Batch, inspection?: Batch) {
+  const basis = batch.action === 'inspect' ? batch : inspection
+  const missing = ['independent_reasoning', 'teaching_review']
+  if (batch.action !== 'measure') missing.push('visual_review')
+  if (!basis?.report.temporalCoverage) missing.push('temporal_coverage')
+  if (basis?.report.layout === 'skipped_3d') missing.push('3d_view_check')
+  const incomplete = !basis || !fullInspection(basis)
+  if (incomplete) missing.push('full_inspection')
+  const state = batch.report.diagnostics.length || basis?.report.diagnostics.length ? 'needs_revision' :
+    basis?.report.partial ? 'preview' : incomplete || !basis?.report.temporalCoverage || basis.report.layout === 'skipped_3d' ||
+      basis.report.temporalCoverage.budgetExhausted ? 'missing' : 'complete'
+  return { state, missing, selected: false }
 }

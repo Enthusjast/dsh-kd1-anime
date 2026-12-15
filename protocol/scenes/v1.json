@@ -32,29 +32,81 @@
         }
       }
     },
+    "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "batch": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+    "step": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$"},
+    "summary": {"type": "string", "pattern": "\\S", "maxLength": 1024},
+    "strategy": {"enum": ["fast", "standard", "thorough"]},
+    "parameters": {"type": "object", "minProperties": 1, "maxProperties": 16,
+      "propertyNames": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"}, "additionalProperties": {"type": "number"}},
     "call": {
-      "type": "object", "additionalProperties": false, "required": ["action"],
-      "properties": {
-        "action": {"enum": ["inspect", "frame", "render", "describe", "measure"]},
-        "experimentId": {"$ref": "#/definitions/id"},
-        "revision": {"$ref": "#/definitions/revision"},
-        "baseRevision": {"$ref": "#/definitions/revision"},
-        "source": {"type": "string", "minLength": 4, "maxLength": 256, "pattern": "^[^\\\\:\\u0000-\\u001f]+\\.py$"},
-        "sceneClass": {"type": "string", "pattern": "^[a-zA-Z_][a-zA-Z_0-9]{0,79}$"},
-        "assets": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}\\.(png|jpg|csv|json)$"}},
-        "times": {"type": "array", "items": {"$ref": "#/definitions/moment"}, "minItems": 1, "maxItems": 36, "uniqueItems": true},
-        "at": {"$ref": "#/definitions/moment"},
-        "quantities": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/definitions/quantity"}},
-        "preset": {"enum": ["draft", "final"]},
-        "background": {"type": "boolean"}
-      },
-      "oneOf": [
-        {"required": ["source", "sceneClass"], "properties": {"action": {"const": "inspect"}, "revision": false, "at": false, "preset": false, "background": false, "quantities": false}},
-        {"required": ["experimentId", "revision", "at"], "properties": {"action": {"const": "frame"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "background": false, "quantities": false}},
-        {"required": ["experimentId", "revision"], "properties": {"action": {"const": "render"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "at": false, "quantities": false}},
-        {"required": ["experimentId"], "properties": {"action": {"const": "describe"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "at": false, "preset": false, "background": false, "quantities": false}},
-        {"required": ["experimentId", "revision", "at"], "properties": {"action": {"const": "measure"}, "at": {"$ref": "#/definitions/time"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "preset": false, "background": false}}
+      "type": "object", "required": ["action"], "oneOf": [
+        {"additionalProperties": false, "required": ["source", "sceneClass"], "dependencies": {"baseInstanceId": ["baseRevision"]}, "properties": {
+          "action": {"const": "inspect"}, "experimentId": {"$ref": "#/definitions/id"},
+          "baseRevision": {"$ref": "#/definitions/revision"}, "baseInstanceId": {"$ref": "#/definitions/hash"},
+          "source": {"type": "string", "minLength": 4, "maxLength": 256, "pattern": "^[^\\\\:\\u0000-\\u001f]+\\.py$"},
+          "sceneClass": {"type": "string", "pattern": "^[a-zA-Z_][a-zA-Z_0-9]{0,79}$"},
+          "assets": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}\\.(png|jpg|csv|json)$"}},
+          "times": {"type": "array", "items": {"$ref": "#/definitions/moment"}, "minItems": 1, "maxItems": 36, "uniqueItems": true},
+          "parameters": {"$ref": "#/definitions/parameters"}, "strategy": {"$ref": "#/definitions/strategy"}
+        }},
+        {"additionalProperties": false, "required": ["experimentId", "revision", "at"], "properties": {
+          "action": {"const": "frame"}, "experimentId": {"$ref": "#/definitions/id"}, "revision": {"$ref": "#/definitions/revision"},
+          "instanceId": {"$ref": "#/definitions/hash"}, "inspectionId": {"$ref": "#/definitions/batch"}, "at": {"$ref": "#/definitions/moment"}, "preset": {"enum": ["draft", "final"]},
+          "videoSha256": {"$ref": "#/definitions/hash"}
+        }},
+        {"additionalProperties": false, "required": ["experimentId", "revision"], "properties": {
+          "action": {"const": "render"}, "experimentId": {"$ref": "#/definitions/id"}, "revision": {"$ref": "#/definitions/revision"},
+          "instanceId": {"$ref": "#/definitions/hash"}, "inspectionId": {"$ref": "#/definitions/batch"}, "strategy": {"$ref": "#/definitions/strategy"},
+          "preset": {"enum": ["draft", "final"]}, "background": {"type": "boolean"}
+        }},
+        {"additionalProperties": false, "required": ["experimentId", "revision", "at"], "properties": {
+          "action": {"const": "measure"}, "experimentId": {"$ref": "#/definitions/id"}, "revision": {"$ref": "#/definitions/revision"},
+          "instanceId": {"$ref": "#/definitions/hash"}, "inspectionId": {"$ref": "#/definitions/batch"}, "at": {"$ref": "#/definitions/time"},
+          "quantities": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/definitions/quantity"}}
+        }},
+        {"additionalProperties": false, "required": ["experimentId"], "properties": {
+          "action": {"const": "describe"}, "experimentId": {"$ref": "#/definitions/id"}, "revision": {"$ref": "#/definitions/revision"},
+          "instanceId": {"$ref": "#/definitions/hash"}, "batchId": {"$ref": "#/definitions/batch"}, "step": {"$ref": "#/definitions/step"},
+          "operation": {"enum": ["inspect", "measure", "frame", "render"]}, "limit": {"type": "integer", "minimum": 1, "maximum": 24},
+          "cursor": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,384}$"}, "lightweight": {"type": "boolean"}
+        }},
+        {"additionalProperties": false, "required": ["experimentId", "step", "expectedVersion", "revision", "batchId", "inspectionId", "reviewedSha256", "reviewedAt", "question", "explanation", "reasoning", "observation", "limitations"], "properties": {
+          "action": {"const": "select"}, "experimentId": {"$ref": "#/definitions/id"}, "revision": {"$ref": "#/definitions/revision"},
+          "instanceId": {"$ref": "#/definitions/hash"}, "step": {"$ref": "#/definitions/step"}, "expectedVersion": {"type": "integer", "minimum": 0, "maximum": 999999998},
+          "batchId": {"$ref": "#/definitions/batch"}, "inspectionId": {"$ref": "#/definitions/batch"},
+          "measureId": {"$ref": "#/definitions/batch"}, "reviewFrameId": {"$ref": "#/definitions/batch"},
+          "reviewedSha256": {"$ref": "#/definitions/hash"}, "reviewedAt": {"$ref": "#/definitions/time"},
+          "question": {"$ref": "#/definitions/summary"}, "explanation": {"$ref": "#/definitions/summary"},
+          "reasoning": {"$ref": "#/definitions/summary"}, "observation": {"$ref": "#/definitions/summary"},
+          "limitations": {"$ref": "#/definitions/summary"}, "warningReason": {"$ref": "#/definitions/summary"}
+        }},
+        {"additionalProperties": false, "required": ["experimentId", "step", "expectedVersion"], "properties": {
+          "action": {"const": "notes"}, "experimentId": {"$ref": "#/definitions/id"}, "step": {"$ref": "#/definitions/step"},
+          "expectedVersion": {"$ref": "#/definitions/revision"}
+        }}
       ]
+    },
+    "coverage": {
+      "type": "object", "additionalProperties": false,
+      "required": ["strategy", "checkedFrames", "maxGap", "budgetExhausted", "reasons", "intervals"],
+      "properties": {
+        "strategy": {"$ref": "#/definitions/strategy"}, "checkedFrames": {"type": "integer", "minimum": 0, "maximum": 600},
+        "maxGap": {"$ref": "#/definitions/time"}, "budgetExhausted": {"type": "boolean"},
+        "reasons": {"type": "array", "uniqueItems": true, "maxItems": 5, "items": {"enum": ["sampled", "partial", "skipped_3d", "budget", "truncated"]}},
+        "intervals": {"type": "array", "maxItems": 64, "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["code", "kind", "objects", "first", "last", "representative", "hits", "severity", "boundary", "intentional", "focus"],
+          "properties": {
+            "code": {"enum": ["layout_overlap", "out_of_frame", "small_text", "layout_issue"]},
+            "kind": {"enum": ["overlap", "crossing", "covered", "cut", "runs off", "small", "disappeared"]},
+            "objects": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "integer", "minimum": 1}},
+            "first": {"$ref": "#/definitions/time"}, "last": {"$ref": "#/definitions/time"}, "representative": {"$ref": "#/definitions/time"},
+            "hits": {"type": "integer", "minimum": 1, "maximum": 600}, "severity": {"enum": ["single", "transient", "persistent"]},
+            "boundary": {"type": "boolean"}, "intentional": {"type": "boolean"}, "focus": {"enum": ["formula", "number", "other"]}
+          }
+        }}
+      }
     },
     "report": {
       "type": "object", "additionalProperties": false,
@@ -69,6 +121,7 @@
       },
       "properties": {
         "measurement": {"$ref": "#/definitions/measurement"},
+        "temporalCoverage": {"$ref": "#/definitions/coverage"},
         "layout": {"enum": ["passed", "issues", "skipped_3d", "unchecked"]},
         "checkedAt": {"type": "array", "items": {"$ref": "#/definitions/time"}, "maxItems": 36},
         "timeline": {"type": "array", "items": {"$ref": "#/definitions/time"}, "maxItems": 256},

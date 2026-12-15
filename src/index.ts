@@ -7,6 +7,7 @@ import { config } from './config.js'
 import type { Config as ResolvedConfig } from './contracts.js'
 import { registerTools } from './tools/index.js'
 import { RenderQueue } from './tools/queue.js'
+import { PythonSetup } from './runtime/setup.js'
 
 export const name = 'dsh-kd1-anime'
 export const inject = ['tools', 'skills', 'workingDirectory', 'sandboxPolicy', 'subprocess']
@@ -45,6 +46,12 @@ export function apply(ctx: Context, raw?: Config): void {
     },
   }))
   const queue = new RenderQueue()
-  ctx.effect(() => () => queue.close())
-  registerTools(ctx, settings, queue)
+  const setup = raw?.python === undefined ? new PythonSetup() : undefined
+  ctx.effect(() => {
+    setup?.start().catch(error => {
+      if (error.name !== 'AbortError') console.warn('[dsh-kd1-anime]', error.message)
+    })
+    return async () => { await Promise.all([queue.close(), setup?.close()]) }
+  })
+  registerTools(ctx, settings, queue, setup)
 }

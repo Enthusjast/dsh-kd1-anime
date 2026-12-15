@@ -7,6 +7,7 @@ import { execute } from '../experiments/index.js'
 import { deliver } from './attachments.js'
 import { renderJob } from './jobs.js'
 import type { RenderQueue } from './queue.js'
+import type { PythonSetup } from '../runtime/setup.js'
 import { inputs, resultSchema, type Foreground } from './schema.js'
 
 const descriptions = {
@@ -24,7 +25,7 @@ function reportFailure(error: unknown, signal: AbortSignal): never {
   throw new ExperimentError(error.message, error.code, { cause: error })
 }
 
-export function registerTools(ctx: Context, config: Config, queue: RenderQueue): void {
+export function registerTools(ctx: Context, config: Config, queue: RenderQueue, setup?: PythonSetup): void {
   async function dispatch(operation: Operation, args: Args, exec: ToolExecution) {
     exec.signal.throwIfAborted()
     const { agent } = exec
@@ -34,8 +35,12 @@ export function registerTools(ctx: Context, config: Config, queue: RenderQueue):
       if (!Object.hasOwn(inputs[operation], key)) throw new ToolArgsError([`kd1_${operation} 不接受参数 ${key}`])
     }
     const { background, ...input } = args
-    const render = (signal: AbortSignal) => execute(ctx, agent, signal, config, operation, input)
-      .catch(error => reportFailure(error, signal))
+    const render = async (signal: AbortSignal) => {
+      try {
+        await setup?.wait(signal)
+        return await execute(ctx, agent, signal, config, operation, input)
+      } catch (error) { return reportFailure(error, signal) }
+    }
     if (background) {
       const jobs = ctx.get('jobs')
       if (!jobs) throw new ToolContextUnavailableError('当前宿主没有后台任务服务，请使用前台模式。')

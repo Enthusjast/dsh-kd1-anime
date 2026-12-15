@@ -13,7 +13,7 @@ if grep -Eq '^package/(protocol/v1/|python/src/dsh_kd1_anime/models/|python/\.ve
   exit 1
 fi
 cp tests/profile-driver.mjs "$work/"
-export UV_PYTHON_INSTALL_DIR="$(uv python dir)" UV_CACHE_DIR="$(uv cache dir)"
+export UV_CACHE_DIR="$(uv cache dir)"
 export HOME="$work/home" DSH_HOME="$work/dsh"
 mkdir -p "$HOME" "$work/lesson"
 cd "$work/lesson"
@@ -22,16 +22,23 @@ dsh --profile kd1-smoke --from-default-profile web --dump-config > "$work/before
 dsh plugin --profile kd1-smoke add "$work"/*.tgz
 bundle="$profile/node_modules/dsh-kd1-anime"
 [[ ! -e "$bundle/python/.venv" && ! -e "$bundle/python/tests" && ! -e "$bundle/src" ]]
-tar -xzf "$work"/*.tgz -C "$work"
-node "$work/package/dist/env.js" setup
-node "$work/package/dist/env.js" doctor
+version=$(node -p "require('$bundle/package.json').version")
+managed="$HOME/.local/share/dsh-kd1-anime"
+marker="$managed/$version/.kd1-ready"
+[[ ! -e "$managed" ]]
 printf '%s\n' '- insert:' '    - id: kd1-smoke-driver' '      name: ./profile-driver.mjs' > "$work/check.yml"
 run() {
-  timeout 90s dsh --profile kd1-smoke --patch "$work/check.yml" --no-open --port 0 2>&1 | sed -E 's/\?token=[^ ]+/?token=REDACTED/g' | tee "$work/run.log"
+  timeout 690s dsh --profile kd1-smoke --patch "$work/check.yml" --no-open --port 0 2>&1 | sed -E 's/\?token=[^ ]+/?token=REDACTED/g' | tee "$work/run.log"
   grep -q KD1_PROFILE_OK "$work/run.log"
 }
 run
-KD1_RESTART=1 run
+[[ $(cat "$marker") == "$version" ]]
+node "$bundle/dist/env.js" doctor
+# A healthy restart must work even when the installer cache and network are unavailable.
+rm -rf -- "$managed/bootstrap"
+stamp=$(stat -c '%i:%y' "$marker")
+KD1_RESTART=1 HTTPS_PROXY=http://127.0.0.1:1 run
+[[ $(stat -c '%i:%y' "$marker") == "$stamp" && ! -d "$managed/bootstrap" ]]
 node "$bundle/dist/env.js" clear-cache "$PWD"
 test -z "$(find kd1-experiments/artifacts -name '*.json' -print -quit)"
 test -n "$(find kd1-experiments -name revision.json -print -quit)"

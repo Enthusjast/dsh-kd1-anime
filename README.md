@@ -12,17 +12,17 @@ dsh 负责理解材料、组织讲解和设计画面。插件用一套通用的 
 
 ## 安装到 TokenWorks 0.3.2
 
-TokenWorks 已携带 Node 24.24.0 和 pnpm 11.29.1。**随包 Python 3.12.16 无法加载 ManimGX 0.1.1**。请安装 uv，显式准备独立 Python 3.13 环境，不要替换桌面应用自带的解释器。首次准备需要下载依赖，后续本地绘图无需额外模型密钥。当前已验证 Linux / WSL2 上的同版本基座，完整桌面安装包仍待实机验收。
+**装好插件并启用即可，无需安装 Python、uv 或手动执行初始化命令。** 首次启用需要联网，安装完成后绘图可在本地运行。
 
-1. 启动一次 TokenWorks 初始化桌面配置，完全退出后使用该发行版提供的 dsh 命令执行 `dsh plugin --profile desktop add ./dsh-kd1-anime-0.2.0.tgz`。请勿使用 npm 全局 dsh 管理桌面 profile。
-2. 将同一个 `.tgz` 解压到临时空目录，进入其中的 `package`。用随包 Node 的绝对路径代替下方的 `node`，若已在 PATH 中可直接运行。脚本按插件版本把环境建在用户目录，解压目录随后可以移除。
+1. 启动一次 TokenWorks 初始化桌面配置，完全退出后使用发行版提供的 dsh 命令执行 `dsh plugin --profile desktop add ./dsh-kd1-anime-0.2.1.tgz`。请勿使用 npm 全局 dsh 管理桌面 profile。
+2. 重新打开 TokenWorks，在插件页确认 `dsh-kd1-anime` 已启用。选择本地可写工作区，输入「用 dsh-kd1-anime 画一张倒叙示意图」。首次绘图会等待后台准备完成，期间可以继续聊天。
 
 ```sh
 node dist/env.js setup
 node dist/env.js doctor
 ```
 
-3. 重新打开 TokenWorks，在插件页确认 `dsh-kd1-anime` 已启用。选择本地可写工作区，输入「用 dsh-kd1-anime 画一张倒叙示意图」。桌面配置与 Web 分离，Web 热重载不会自动安装到桌面。卸载时退出应用，使用桌面随附命令 `dsh plugin --profile desktop remove dsh-kd1-anime`。
+桌面配置与 Web 分离，Web 热重载不会自动安装到桌面。卸载时退出应用，使用桌面随附命令 `dsh plugin --profile desktop remove dsh-kd1-anime`。当前已验证 Linux / WSL2 上的同版本基座，完整桌面安装包仍待实机验收。
 
 ## 可选的 Web 开发环境
 
@@ -30,18 +30,16 @@ node dist/env.js doctor
 
 ```sh
 dsh --version
-dsh plugin --profile web add ./dsh-kd1-anime-0.2.0.tgz
+dsh plugin --profile web add ./dsh-kd1-anime-0.2.1.tgz
 KD1="${DSH_HOME:-$HOME/.dsh}/profiles/web/node_modules/dsh-kd1-anime"
-node "$KD1/dist/env.js" setup
-node "$KD1/dist/env.js" doctor
 dsh web
 ```
 
-`setup` 按随包的 `uv.lock` 在 `~/.local/share/dsh-kd1-anime/0.2.0` 安装工作进程、ManimGX 和字体。`doctor` 检查解释器、依赖、中文符号、静图和视频编码。无需 TeX、ManimCE、集群或外部 FFmpeg 命令。dsh 运行时会提供宿主 peer，不要在 profile 里再装一套宿主。
+自动准备适用于 Web 和桌面。按需运行 `node "$KD1/dist/env.js" doctor` 可以检查解释器、依赖、中文符号、静图和视频编码。无需 TeX、ManimCE、集群或外部 FFmpeg 命令。
 
-**从 0.1.0 升级**：安装新包后重新 `setup`。若手动配置过解释器，请改用新环境。0.2.0 的协议 v2 保存用户主题和完整场景，旧版的参数记录没有场景，不能直接派生。旧图、视频和记录仍在原目录；可让 dsh 依据原问题重新画图。不要把旧的 `model` 参数传给新接口。
+**升级**：新版本使用独立环境。0.2.x 的协议 v2 保存用户主题和完整场景，0.1.0 的参数记录没有场景，不能直接派生。旧图、视频和记录仍在原目录。
 
-已有专用 Python 环境时，可跳过 `setup`。环境须安装匹配的 `dsh-kd1-anime` 工作进程及其锁定依赖。先运行 `node "$KD1/dist/env.js" doctor /绝对路径/bin/python`。在对应 profile 的 `cordis.patch.yml` 加入以下条目，替换路径后重启：
+**自定义解释器**：显式配置 `python` 会关闭自动下载。适用于开发环境或管理员预先部署的离线环境，需要已安装匹配的 `dsh-kd1-anime` 工作进程及其锁定依赖。在对应 profile 的 `cordis.patch.yml` 加入以下条目，替换路径后重启：
 
 ```yaml
 - id: dsh-kd1-anime

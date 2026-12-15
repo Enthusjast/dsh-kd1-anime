@@ -3,12 +3,13 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { config, environment, root } from './config.js'
+import { config } from './config.js'
+import { PythonSetup } from './runtime/setup.js'
 
 function invoke(file: string, args: string[], cwd: string) {
   const result = spawnSync(file, args, {
     stdio: 'inherit', cwd, timeout: 300000,
-    env: { ...process.env, PYTHONHOME: undefined, PYTHONPATH: undefined, UV_PROJECT_ENVIRONMENT: environment },
+    env: { ...process.env, PYTHONHOME: undefined, PYTHONPATH: undefined },
   })
   if (result.error) console.error(result.error.message)
   return result.status === 0
@@ -16,11 +17,13 @@ function invoke(file: string, args: string[], cwd: string) {
 
 const [, , command, target] = process.argv
 if (command === 'setup') {
-  if (!invoke('uv', ['sync', '--project', join(root, 'python'), '--frozen', '--no-dev',
-    '--no-editable', '--reinstall-package', 'dsh-kd1-anime', '--python', '3.13'], root)) {
-    console.error('请安装 uv 并检查 Python 3.13、PyPI 连接和目录权限。TokenWorks 0.3.2 自带的 Python 3.12 不满足 ManimGX 要求。')
+  try {
+    await new PythonSetup().start()
+    console.log('绘图环境已就绪：' + config().python)
+  } catch (error) {
+    console.error((error as Error).message)
     process.exitCode = 1
-  } else console.log('已安装：' + config().python)
+  }
 } else if (command === 'doctor') {
   const { python } = config({ python: target })
   const cwd = mkdtempSync(join(tmpdir(), 'kd1-doctor-'))

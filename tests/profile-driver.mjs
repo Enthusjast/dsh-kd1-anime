@@ -17,7 +17,7 @@ async function exercise(ctx) {
     async function call(name, args) {
       const start = performance.now()
       const batch = await ctx.tools.execute({
-        agent, signal: AbortSignal.timeout(30000),
+        agent, signal: AbortSignal.timeout(650000),
         calls: [{ type: 'tool-call', id: randomUUID(), name, arguments: JSON.stringify(args) }],
       })
       const { result } = batch.results[0]

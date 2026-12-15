@@ -16,6 +16,7 @@ import pytest
 from PIL import Image
 
 from dsh_kd1_anime import native
+from dsh_kd1_anime.teaching import _bindings
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = ROOT / "skills/dsh-kd1-anime"
@@ -69,7 +70,7 @@ def test_skill_links_reach_all_teaching_materials_without_directory_search():
             assert target.is_file(), (page, link)
             pending.append(target)
     assert set(SKILL.rglob("*.md")) | set((SKILL / "scenes").glob("*.py")) == visited
-    for page in ("authoring", "team", "roles", "design", "review", "troubleshooting"):
+    for page in ("authoring", "team", "roles", "design", "review", "troubleshooting", "pedagogy"):
         assert SKILL / f"references/{page}.md" in visited
 
 
@@ -79,7 +80,7 @@ def test_authoring_examples_follow_tool_contract():
     validate = fastjsonschema.compile({**schema, "$ref": "#/definitions/call"})
     guide = (SKILL / "references/authoring.md").read_text()
     examples = [json.loads(block) for block in re.findall(r"```json\n(.*?)\n```", guide, re.S)]
-    assert {item["action"] for item in examples} == {"inspect", "render", "frame", "describe", "measure"}
+    assert {item["action"] for item in examples} == {"inspect", "render", "frame", "describe", "measure", "select", "notes"}
     for item in examples:
         validate(item)
 
@@ -103,11 +104,11 @@ def inspect(kind, times=()):
 @requires_guides
 @pytest.mark.usefixtures("studio")
 @pytest.mark.parametrize("page, classes", [
-    ("layout", ["Pairs"]), ("math", ["Terms"]), ("motion", ["Measure", "Viewpoint"]),
-    ("plots", ["Branches"]),
+    ("manimgx/layout", ["Pairs"]), ("manimgx/math", ["Terms"]), ("manimgx/motion", ["Measure", "Viewpoint"]),
+    ("manimgx/plots", ["Branches"]), ("design", ["AreaLesson"]),
 ])
 def test_standalone_handbook_snippets(page, classes, tmp_path):
-    content = (GUIDES / f"{page}.md").read_text()
+    content = (SKILL / f"references/{page}.md").read_text()
     snippets = re.findall(r"```python\n(.*?)\n```", content, re.S)
     for code, name in zip(snippets, classes, strict=True):
         source = tmp_path / f"{name}.py"
@@ -189,27 +190,79 @@ def test_average_speed_reports_rounding_and_undefined_origin():
     assert np.where(gold(frame(kind, 2)[330:390]))[1].mean() == pytest.approx(595, abs=2)
 
 
-@pytest.mark.usefixtures("studio")
-def test_with_constant_shear_only_the_height_changes_area(monkeypatch):
-    lesson = runpy.run_path(str(SKILL / "scenes/flatten.py"))
+@pytest.fixture
+def numerals(studio):
+    # Independent glyph samples, not another frame from the lesson being assessed.
+    class Numerals(m.Scene):
+        def construct(self):
+            for y, value in ((2, -0.5), (0, 0), (-2, 0.5)):
+                self.add(m.DecimalNumber(value, color=m.GOLD).move_to(y * m.UP))
+
+    reference = gold(frame(Numerals, 0))
+    return {d: reference[y - 30:y + 30, 575:705] for y, d in [(180, -0.5), (360, 0), (540, 0.5)]}
+
+
+def endpoint_evidence(image, d, numerals):
+    # At 720p one unit is 252 px. The image of (0,0) is at (703,369).
+    # Allow a 3 px half stroke on either side, including on a collapsed edge.
+    mask = gold(image)
+    body = mask[80:640, 650:]
+    rows, cols = np.nonzero(body)
+    errors = set()
+    top, bottom = sorted([369, 369 - 252 * d])
+    if (not rows.size or abs(rows.min() + 80 - top) > 4 or abs(rows.max() + 80 - bottom) > 4
+            or abs(cols.min() + 650 - 703) > 10 or abs(cols.max() + 650 - (703 + 252 * 1.65)) > 10
+            or abs(rows.size / 252**2 - abs(d)) > 0.05):
+        errors.add("geometry")
+    for name, center, value in (("height", 794, d), ("area", 1131, abs(d))):
+        expected = numerals[value]
+        # Register to the nearest pixel; allow antialiasing, not a different digit or sign.
+        mismatch = min(np.count_nonzero(expected != mask[636:696, x - 65:x + 65])
+                       for x in range(center - 1, center + 2))
+        # A half-pixel translation changes up to 19% of the ink; 0.00 vs 0.50 changes ≥39%.
+        if mismatch > expected.sum() * 0.24:
+            errors.add(name)
+    return errors
+
+
+@pytest.mark.parametrize("d", [0, 0.5, -0.5])
+def test_workspace_rewrites_can_pass_layout_with_incorrect_math(tmp_path, monkeypatch, numerals, d):
+    source = (ROOT / "tests/fixtures/flatten_workspace.py").read_text().replace("d = 0.0", f"d = {d}")
+    # A stale label and a stale polygon both look correct for the first, collapsed version.
+    for name, code, wrong in [
+        ("correct", source, set()),
+        ("stale_label", source.replace("area = abs(d)", "area = 0"), {"area"}),
+        ("stale_shape", source.replace("height = d", "height = 0"), {"geometry"}),
+    ]:
+        workspace = tmp_path / name
+        (workspace / "out").mkdir(parents=True)
+        monkeypatch.chdir(workspace)
+        (workspace / "scene.py").write_text(code, encoding="utf-8")
+        kind = runpy.run_path(str(workspace / "scene.py"))["WorkspaceMap"]
+        inspect(kind, [3, "end"])
+        assert endpoint_evidence(frame(kind, 3), d, numerals) == (wrong if d else set()), name
+
+
+@pytest.mark.parametrize("d", [0, 0.5, -0.5])
+def test_with_constant_shear_only_the_height_changes_area(numerals, d):
+    with _bindings({"d": d}):
+        lesson = runpy.run_path(str(SKILL / "scenes/flatten.py"))
     kind = lesson["FlattenMap"]
     inspect(kind, [0, 1.5, 3, "end"])
-    for progress, area in [(0, 1), (0.5, 0.5), (1, 0)]:
-        first, second = lesson["columns"](progress)
+    for t, elapsed in [(0, 0), (0.5, 0), (1.5, 1), (2.5, 2), (3, 2), (4, 2)]:
+        first, second = lesson["columns"](t)
         assert second[0] == pytest.approx(0.65)
-        assert np.cross(first, second)[2] == pytest.approx(area)
-    middle = frame(kind, 1.5)
-    collapsed = frame(kind, 3)
-    monkeypatch.setitem(kind.construct.__globals__, "d", 0.5)
-    inspect(kind, [1.5, 3, "end"])
-    assert np.cross(*lesson["columns"](1))[2] == pytest.approx(0.5)
-    halfway = frame(kind, 3)
-    # The same parallelogram and both readouts should reappear at the new endpoint.
-    for region in (np.s_[220:520, 650:], np.s_[535:645, 650:]):
-        expected = gold(middle[region])
-        assert (gold(collapsed[region]) != expected).sum() > 100
-        np.testing.assert_array_equal(gold(halfway[region]), expected)
-    assert 100 < gold(collapsed[220:520, 650:]).sum() < gold(halfway[220:520, 650:]).sum() / 5
+        determinant = np.cross(first, second)[2]
+        assert determinant == pytest.approx(1 + (d - 1) * elapsed / 2)
+        result = native._measurement(lesson["measure"](t), None)
+        assert result["physicalTime"] == elapsed
+        values = result["values"]
+        for key in ("signed_height", "determinant"):
+            assert values[key]["value"] == pytest.approx(determinant)
+        assert values["area_ratio"]["value"] == pytest.approx(abs(determinant))
+    assert not endpoint_evidence(frame(kind, 3), d, numerals)
+    if d == 0:
+        assert not endpoint_evidence(frame(kind, 1.5), 0.5, numerals)
 
 
 @pytest.mark.usefixtures("studio")
@@ -217,8 +270,13 @@ def test_side_projection_returns_to_same_view_after_apparent_collapse():
     lesson = runpy.run_path(str(SKILL / "scenes/projection.py"))
     kind = lesson["SideProjection"]
     inspect(kind, [0, 1, 2, 3, 3.8, "end"])
-    a, b, _, c = np.asarray(lesson["corners"]()) / lesson["unit"]
-    assert np.linalg.norm(np.cross(b - a, c - a)) == pytest.approx(1)
+    for t, angle in [(0, 45), (0.5, 45), (1, 67.5), (1.5, 90), (2, 90), (3, 67.5), (3.8, 45)]:
+        a, b, c, d = np.asarray(lesson["state"](t).corners()) / lesson["unit"]
+        area = np.linalg.norm(np.cross(c - a, d - b)) / 2
+        assert area == pytest.approx(1)
+        values = native._measurement(lesson["measure"](t), None)["values"]
+        assert values["physical_area"]["value"] == pytest.approx(area)
+        assert values["view_angle"] == {"value": pytest.approx(angle), "unit": "°"}
     first, side, last = (frame(kind, t)[160:540] for t in (0, 2, 3.8))
     np.testing.assert_array_equal(first[:, :640], side[:, :640])
     np.testing.assert_array_equal(gold(first), gold(last))
@@ -242,7 +300,7 @@ def test_missing_corner_and_both_added_terms_appear_together(coefficient, monkey
 
 
 @pytest.mark.usefixtures("studio")
-def test_two_secants_close_in_but_quotient_is_undefined_at_zero():
+def test_two_secants_close_in_but_quotient_is_undefined_at_zero(monkeypatch):
     lesson = runpy.run_path(str(SKILL / "scenes/secant_limit.py"))
     kind = lesson["SecantLimit"]
     inspect(kind)
@@ -256,7 +314,55 @@ def test_two_secants_close_in_but_quotient_is_undefined_at_zero():
         stripe = frame(kind, seconds)[:, 426:430]
         return np.where(gold(stripe))[0].mean() - np.where(teal(stripe))[0].mean()
 
-    assert 0 < separation(3) < 0.2 * separation(0)
+    initial = separation(0)
+    assert 0 < separation(3) < 0.2 * initial
+    # One quarter of the motion: GX smooth is a normalized logistic, not linear.
+    def logistic(t):
+        return 1 / (1 + np.exp(-10 * (t - 0.5)))
+
+    quarter = (logistic(0.25) - logistic(0)) / (logistic(1) - logistic(0))
+    distance = 0.68 - 0.6 * quarter
+    assert separation(1) / initial == pytest.approx(distance / 0.68, abs=0.02)
+    for t, expected in [(0, 0.68), (1, distance), (2.5, 0.08), (3, 0.08)]:
+        values = native._measurement(lesson["measure"](t), None)["values"]
+        for side, h in (("left", -expected), ("right", expected)):
+            assert values[f"{side}_h"]["value"] == pytest.approx(h)
+            assert values[f"{side}_slope"]["value"] == pytest.approx(1.6 + h)
+        assert values["limit"]["value"] == pytest.approx(1.6)
+    monkeypatch.setitem(kind.construct.__globals__, "stop_h", 0)
+    values = native._measurement(lesson["measure"](3), None)["values"]
+    for side in ("left", "right"):
+        reading = values[f"{side}_slope"]
+        assert reading["reason"] and "value" not in reading
+    assert values["limit"]["value"] == pytest.approx(1.6)
+    inspect(kind, [3, "end"])
+
+
+@pytest.mark.usefixtures("studio")
+@pytest.mark.parametrize("length, gravity", [(1, 9.81), (4, 9.81), (9, 9.81), (9, 1.62)])
+def test_pendulum_parameters_keep_one_clock(length, gravity):
+    with _bindings({"length_m": length, "gravity": gravity}):
+        lesson = runpy.run_path(str(SKILL / "scenes/pendulum_compare.py"))
+    for t in (0, 1.25, 2, 4, 4.5):
+        reading = native._measurement(lesson["measure"](t), None)
+        elapsed = min(t, 4)
+        assert reading["physicalTime"] == elapsed
+        values = reading["values"]
+        for i, metres in enumerate((1, length), 1):
+            w = np.sqrt(gravity / metres)
+            angle = np.pi / 15 * np.cos(elapsed * w)
+            speed = -np.pi / 15 * w * np.sin(elapsed * w)
+            assert values[f"angle_{i}"] == {"value": pytest.approx(angle), "unit": "rad"}
+            assert values[f"angular_velocity_{i}"] == {"value": pytest.approx(speed), "unit": "rad/s"}
+            assert values[f"period_{i}"]["value"] == pytest.approx(2 * np.pi / w)
+            assert values[f"period_{i}"]["unit"] == "s"
+        assert values["period_2"]["value"] / values["period_1"]["value"] == pytest.approx(np.sqrt(length))
+    # All four conditions share a 2 s observation. The longer rod spans 360 px at 720p.
+    image = frame(lesson["PendulumCompare"], 2)
+    theta = np.pi / 15 * np.cos(2 * np.sqrt(gravity / length))
+    expected_x = 640 + 3.1 * 90 + 360 * np.sin(theta)
+    bob = gold(image[545:590, 650:])
+    assert np.where(bob)[1].mean() + 650 == pytest.approx(expected_x, abs=2)
 
 
 @pytest.mark.usefixtures("studio")

@@ -19,19 +19,19 @@ jobs:
       - run: npm install --global pnpm@11.29.1 @deepseek-ai/dsh@0.3.0-rc.2
       - run: pnpm install --frozen-lockfile
       - run: uv sync --project python --locked --python 3.13
-      - run: pnpm typecheck && pnpm test:unit && pnpm test:contract
-      - run: uv run --project python --locked pytest
       - name: Report isolated scene availability
         run: |
           pnpm build
           node --input-type=module <<'JS'
-          import { isolationAvailable } from './dist/runtime/isolation.js'
+          import { isolationAvailable } from './dist/runtime/capability.js'
           import { resolve } from 'node:path'
           import { appendFileSync } from 'node:fs'
           const available = await isolationAvailable(resolve('python/.venv/bin/python'))
           if (!available) console.log('::warning::Native Python scenes NOT verified: required Linux isolation unavailable. No unsandboxed fallback.')
           appendFileSync(process.env.GITHUB_ENV, `KD1_REQUIRE_ISOLATION=${available ? 1 : 0}\n`)
           JS
+      - run: pnpm typecheck && pnpm test:unit && pnpm test:contract
+      - run: uv run --project python --locked pytest
       - run: pnpm test:dsh
       - name: Verify installed package and determine release eligibility
         id: release
@@ -41,5 +41,7 @@ jobs:
         if: steps.release.outputs.full_package == '1'
         with:
           name: dsh-kd1-anime
-          path: ${{ runner.temp }}/kd1-candidate/dsh-kd1-anime-*.tgz
+          path: |
+            ${{ runner.temp }}/kd1-candidate/dsh-kd1-anime-*.tgz
+            ${{ runner.temp }}/kd1-candidate/dsh_kd1_anime-*.whl
           if-no-files-found: error

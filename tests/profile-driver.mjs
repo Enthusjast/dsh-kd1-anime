@@ -1,108 +1,133 @@
-// Loaded only by the isolated release test, never included in the bundle.
+// Installed into the isolated Web fixture only, never into the extension.
 import { strict as assert } from 'node:assert'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, watch, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-export const inject = ['agents', 'agentPresets', 'tools', 'skills']
+export const inject = ['agents', 'agentPresets', 'tools', 'skills', 'jobs']
+const stage = process.env.KD1_STAGE
+const prefix = 'kd1-lessons/demo'
+const source = `${prefix}/delay.py`
+const inspect = { action: 'inspect', source, sceneClass: 'Delay', times: [1, 'end'] }
 
 async function exercise(ctx) {
   const handle = await ctx.agents.create({
     sessionId: randomUUID(), meta: { cwd: process.cwd() },
-    setup: scope => ctx.agentPresets.mount(scope, 'standard').then(() => undefined),
+    setup: async scope => { await ctx.agentPresets.mount(scope, 'standard') },
   })
   try {
     const { agent } = handle
     const skill = await ctx.skills.get('dsh-kd1-anime', { scope: agent })
-    assert.match(skill.content, /kd1_compare/)
+    for (const name of ['kd1_visualize', 'kd1_compare', 'kd1_probe']) assert.equal(ctx.tools.get(name, agent), undefined)
+    if (stage === 'removed') {
+      assert.equal(ctx.tools.get('kd1_scene', agent), undefined)
+      assert.equal(skill, undefined)
+      return
+    }
+    assert.ok(ctx.tools.get('kd1_scene', agent))
+    assert.match(skill.content, /kd1_scene/)
+    assert.doesNotMatch(skill.content, /kd1_(visualize|compare|probe)|scene\.elements/)
     const resources = skill.resourceBase.path
     if (process.env.KD1_FULL_PACKAGE === '1') {
-      assert.match(skill.content, /kd1_scene/)
       for (const page of ['index', 'layout', 'math', 'motion', 'plots', 'rendering']) {
         const text = await readFile(join(resources, 'references/manimgx', page + '.md'), 'utf8')
         assert.match(text, /gxVersion: 0\.1\.1/)
         assert.match(text, /license: MIT/)
       }
+      for (const page of ['team', 'roles', 'authoring', 'design', 'review', 'troubleshooting']) {
+        const text = await readFile(join(resources, 'references', page + '.md'), 'utf8')
+        assert.ok(text.length > 100)
+        assert.doesNotMatch(text, /kd1_(visualize|compare|probe)|scene\.elements/)
+      }
     }
-    const source = 'kd1-lessons/square/scene.py'
-    const inspect = { action: 'inspect', source, sceneClass: 'CompleteSquare', times: [1.5, 3, 'end'] }
-    async function call(name, args, allowDenial = false) {
-      const start = performance.now()
+    async function call(args, failure) {
       const batch = await ctx.tools.execute({
         agent, signal: AbortSignal.timeout(650000),
-        calls: [{ type: 'tool-call', id: randomUUID(), name, arguments: JSON.stringify(args) }],
+        calls: [{ type: 'tool-call', id: randomUUID(), name: 'kd1_scene', arguments: JSON.stringify(args) }],
       })
       const { result } = batch.results[0]
-      if (allowDenial && result.isError && result.error?.info?.code === 'execution_denied') return null
+      if (failure) {
+        assert.equal(result.error?.info?.code, failure, JSON.stringify(result.error))
+        return
+      }
       assert.equal(result.isError, false, JSON.stringify(result.error))
       const r = result.value
-      console.log(name, r.action ?? r.topic, r.cached ? 'cache' : 'fresh', Math.round(performance.now() - start), 'ms',
-        r.path ?? r.artifacts?.[0]?.path ?? r.experimentId)
-      if (r.path) assert.ok((await readFile(r.path)).length === r.bytes)
+      console.log(stage, 'kd1_scene', args.action, r.cached ? 'cache' : 'fresh', r.batchId ?? r.jobId ?? r.revision)
       for (const entry of r.artifacts ?? []) {
         assert.equal(createHash('sha256').update(await readFile(entry.path)).digest('hex'), entry.sha256)
       }
       return r
     }
-    if (process.env.KD1_RESTART) {
-      const { experimentId, revision } = JSON.parse(await readFile('baseline.json', 'utf8'))
-      const result = await call('kd1_probe', { experimentId, revision, axis: 't', at: 2, quantities: ['distance'] })
-      assert.equal(result.observations[0].value, 4)
-      assert.equal(result.parameters.speed, 2)
-      const video = await call('kd1_visualize', {
-        topic: '数据在两个节点间传送', output: 'mp4',
-        scene: { duration: .2, elements: [
-          { type: 'box', x: 1.5, y: 3, width: 2, height: 1, label: '发送端' },
-          { type: 'box', x: 10.5, y: 3, width: 2, height: 1, label: '接收端' },
-          { type: 'point', x: '3 + 30*t', y: 3, color: 'gold' },
-        ] },
-      })
-      assert.equal(video.media.fps, 30)
-      const saved = await call('kd1_scene', { action: 'describe', experimentId, revision })
-      assert.equal(saved.parameters.speed, 2)
-      const native = await call('kd1_scene', inspect, process.env.KD1_REQUIRE_ISOLATION !== '1')
-      if (native) {
-        assert.equal(native.status, 'ok')
-        assert.equal(native.artifacts[0].kind, 'storyboard')
-        const still = await call('kd1_scene', { action: 'frame', experimentId: native.experimentId, revision: native.revision, at: 3 })
-        assert.equal(still.actualTime, 3)
-        assert.equal(still.sha256, native.sha256)
-      } else console.warn('未验收：当前宿主不能建立原生场景隔离。')
-    } else {
-      await mkdir('kd1-lessons/square', { recursive: true })
-      await writeFile(source, await readFile(join(resources, 'scenes/complete_square.py')), { flag: 'wx' })
-      assert.equal(await call('kd1_scene', inspect, true), null)
-      const lesson = {
-        topic: '读懂匀速行走的距离图', parameters: { speed: 1 },
-        scene: {
-          axes: true, xMax: 4, yMax: 9, time: 1, xLabel: '秒', yLabel: '米',
-          elements: [{ type: 'curve', from: 0, to: 4, x: 'u', y: 'speed * u' },
-            { type: 'point', x: 't', y: 'speed * t', color: 'gold' }],
-          readings: [{ name: 'distance', expr: 'speed * t', unit: 'm', label: '距离' }],
-        },
-      }
-      const { experimentId } = await call('kd1_visualize', lesson)
-      assert.equal((await call('kd1_visualize', lesson)).cached, true)
-      const faster = await call('kd1_compare', { experimentId, baseRevision: 1, changes: { speed: 2 } })
-      assert.equal(faster.differences[0].value, 1)
-      await writeFile('baseline.json', JSON.stringify(faster))
-      const reading = await call('kd1_visualize', {
-        topic: '叙事视角', scene: { elements: [
-          { type: 'text', x: 3, y: 4, label: '第一人称：我' },
-          { type: 'text', x: 9, y: 4, label: '第三人称：他或她' },
-          { type: 'arrow', x: 4.5, y: 3, x2: 7.5, y2: 3 },
-          { type: 'text', x: 6, y: 2, label: '换个视角重新讲述' },
-        ] },
-      })
-      assert.deepEqual(reading.observations, [])
+    const { legacyId, experimentId: prior } = JSON.parse(await readFile('legacy.json', 'utf8'))
+    await call({ action: 'describe', experimentId: legacyId }, 'legacy_experiment')
+    if (prior) {
+      const old = await call({ action: 'describe', experimentId: prior })
+      assert.equal(old.revision, 1)
+      assert.ok(old.results.some(batch => batch.artifacts.some(file => file.unavailable)))
+      const broken = await call({ action: 'describe', experimentId: prior, revision: 2 })
+      assert.equal(broken.results[0].layout, 'issues')
     }
+    if (stage === 'disabled') {
+      await mkdir(prefix, { recursive: true })
+      await writeFile(source, await readFile(join(resources, 'scenes/delay.py')), { flag: 'wx' })
+      await call(inspect, 'execution_denied')
+      return
+    }
+    if (stage === 'unsupported') {
+      await call(inspect, 'execution_denied')
+      return
+    }
+    if (stage === 'restart') {
+      const { experimentId, revision, batchId, video } = JSON.parse(await readFile('baseline.json', 'utf8'))
+      const saved = await call({ action: 'describe', experimentId, revision })
+      assert.ok(saved.results.some(batch => batch.id === batchId))
+      const cached = await call(inspect)
+      assert.equal(cached.batchId, batchId)
+      assert.equal(cached.cached, true)
+      const decoded = await call({ action: 'frame', experimentId, revision, at: 1 })
+      assert.equal(decoded.video, video)
+      assert.equal(decoded.provenance, 'decoded_video')
+      return
+    }
+    const checked = await call(inspect)
+    assert.equal(checked.status, 'ok')
+    assert.equal(checked.artifacts[0].kind, 'storyboard')
+    const { experimentId, revision, batchId } = checked
+    const target = { experimentId, revision }
+    const measure = { action: 'measure', ...target, at: 1, quantities: ['progress'] }
+    const reading = await call(measure)
+    assert.equal(reading.measurement.values.progress.value, 50)
+    assert.equal(reading.provenance, 'scene_calculation')
+    assert.deepEqual(reading.artifacts, [])
+    assert.equal((await call(measure)).cached, true)
+    const still = await call({ action: 'frame', ...target, at: 1 })
+    assert.equal(still.actualTime, 1)
+    assert.equal(still.provenance, 'source_snapshot')
+    const render = { action: 'render', ...target, preset: 'draft', background: true }
+    const attempts = 'kd1-experiments/attempts'
+    const events = watch(attempts, { recursive: true, signal: AbortSignal.timeout(40000) })
+    const started = (async () => {
+      for await (const event of events) if (event.filename?.endsWith('/out/video.mp4')) return
+      throw new Error('Isolated video job did not begin')
+    })()
+    const job = await call(render)
+    await started
+    assert.equal(ctx.jobs.kill(job.jobId, agent.id), 'requested')
+    assert.equal((await ctx.jobs.wait(job.jobId, 10000, agent.id)).status, 'killed')
+    assert.deepEqual(await readdir(attempts), [])
+    const { jobId } = await call(render)
+    assert.equal((await ctx.jobs.wait(jobId, 120000, agent.id)).status, 'completed')
+    const movie = JSON.parse(ctx.jobs.read(jobId, agent.id).result)
+    assert.equal(movie.sha256, checked.sha256)
+    assert.equal(movie.artifacts[0].kind, 'video')
+    await writeFile('baseline.json', JSON.stringify({ ...target, batchId, video: movie.artifacts[0].sha256 }))
   } finally { await handle.dispose() }
 }
 
 export function apply(ctx) {
   const exit = ctx.get('appExit')
   ctx.effect(() => ctx.get('appReady').onReady(() => {
-    void exercise(ctx).then(() => { console.log('KD1_PROFILE_OK'); exit(0) }, error => {
+    void exercise(ctx).then(() => { console.log('KD1_PROFILE_OK', stage); exit(0) }, error => {
       console.error(error)
       exit(1)
     })

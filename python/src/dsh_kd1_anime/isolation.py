@@ -16,6 +16,7 @@ MIB = 1024 * 1024
 SHEETS = ("sheet.png", *(f"sheet-{i}.png" for i in range(2, 7)))
 FILES = {
     "inspect": ("scene.py", SHEETS),
+    "sheets": (None, SHEETS),
     "measure": ("scene.py", ()),
     "frame": ("scene.py", ("frame.png",)),
     "render": ("scene.py", ("video.mp4",)),
@@ -47,16 +48,23 @@ def attempt(args: list[str], path: str, action: str, assets: tuple[str, ...]) ->
         os.set_inheritable(fd, True)
         args.extend(("--ro-bind-fd", str(fd), f"/work/{dest}"))
 
-    limit = {"scene.py": 128 * 1024, "input.mp4": 32 * MIB, "input.png": 16 * MIB}
-    bind_input(source, limit[source], source)
-    if action == "narrate":
-        bind_input("speech.pcm", 2 * MIB, "speech.pcm")
-    if len(assets) > 4 or (assets and source != "scene.py"):
-        raise PermissionError
-    for name in assets:
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}\.(png|jpg|csv|json)", name):
+    if action == "sheets":
+        if len(assets) != 1 or not re.fullmatch(r"[1-6]", assets[0]):
             raise PermissionError
-        bind_input(name, 4 * MIB, f"assets/{name}")
+        outputs = SHEETS[:int(assets[0])]
+        for name in outputs:
+            bind_input(name, 16 * MIB, name)
+    else:
+        limit = {"scene.py": 128 * 1024, "input.mp4": 32 * MIB, "input.png": 16 * MIB}
+        bind_input(source, limit[source], source)
+        if action == "narrate":
+            bind_input("speech.pcm", 2 * MIB, "speech.pcm")
+        if len(assets) > 4 or (assets and source != "scene.py"):
+            raise PermissionError
+        for name in assets:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}\.(png|jpg|csv|json)", name):
+                raise PermissionError
+            bind_input(name, 4 * MIB, f"assets/{name}")
     os.mkdir("out", 0o700, dir_fd=directory)
     out = os.open("out", flags, dir_fd=directory)
     for name in ("report.json", *outputs):

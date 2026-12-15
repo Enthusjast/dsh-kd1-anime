@@ -75,6 +75,15 @@ it('pins exact batches and cursor order across equal timestamps, inserts and wor
   await expect(describe(cwd, query, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
 })
 
+it('rejects a discontinuous storyboard manifest even when its checksum is valid', async () => {
+  const { cwd, dir, select, check } = await lesson()
+  const path = join(dir, '1/results', select.inspectionId, 'batch.json')
+  const { body } = JSON.parse(await readFile(path, 'utf8'))
+  body.artifacts[0].file = 'sheet-2.png'
+  await writeFile(path, JSON.stringify({ body, checksum: digest(JSON.stringify(body)) }))
+  await expect(saveLesson(cwd, select, check)).rejects.toMatchObject({ code: 'invalid_revision' })
+})
+
 it('accepts full review objects without admitting alternative media identities or invented judgments', async () => {
   const { select } = await lesson()
   const { experimentId, revision, batchId, inspectionId, reviewedAt, reviewedSha256, ...judgment } = select

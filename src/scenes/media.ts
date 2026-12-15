@@ -3,10 +3,10 @@ import { join } from 'node:path'
 import { PNG } from 'pngjs'
 import { Failure } from '../contracts.js'
 import { bounded, digest, hasCode } from '../results/media.js'
-import { frameTime, invalidMedia, reviewTimes, validateReport, type Moment, type Preset, type Report, type SceneRequest } from './protocol.js'
+import { frameTime, invalidMedia, reviewTimes, sheetNames, validateReport, type Moment, type Preset, type Report, type SceneRequest } from './protocol.js'
 import type { Artifact } from './store.js'
 
-export type Run = (request: SceneRequest, input: Buffer) => Promise<string>
+export type Run = (request: SceneRequest, input: Buffer | ((page: number) => Promise<Buffer>)) => Promise<string>
 
 async function reportFrom(out: string, request?: SceneRequest) {
   try {
@@ -23,7 +23,7 @@ async function save(dir: string, file: string, kind: Artifact['kind'], data: Buf
   return { file, kind, bytes: data.length, sha256: digest(data), width, height }
 }
 
-async function png(dir: string, file: string, kind: Artifact['kind'], bytes: Buffer, expected?: Report) {
+async function png(dir: string, file: string, kind: Artifact['kind'], bytes: Buffer, expected?: Pick<Report, 'width' | 'height'>) {
   if (bytes.length < 33 || bytes.toString('hex', 0, 8) !== '89504e470d0a1a0a' || bytes.toString('ascii', 12, 16) !== 'IHDR') invalidMedia()
   const width = bytes.readUInt32BE(16)
   const height = bytes.readUInt32BE(20)
@@ -57,6 +57,11 @@ export async function collectReview({ out, facts }: Verification, dir: string, s
   }
 }
 
+async function checkPages(folder: string, files: string[]) {
+  const names = await readdir(folder)
+  if (names.length !== files.length + 1 || !names.includes('report.json') || files.some(file => !names.includes(file))) invalidMedia()
+}
+
 const correctable = ['layout_overlap', 'small_text', 'layout_issue', 'out_of_frame']
 
 // The scene's report is only advisory. Decode untrusted bytes in a new sandbox that cannot import the scene.
@@ -72,8 +77,8 @@ export async function collectMedia(run: Run, dir: string, request: SceneRequest,
     throw new Failure('dependency_missing', '隔离环境缺少依赖，请使用已安装的模块并核对 Python 环境。')
   }
   if (report.diagnostics.some(d => !correctable.includes(d.code))) return { report, artifacts }
-  const output = async (file: string) => {
-    try { return await bounded(join(out, file), file === 'video.mp4' ? 32 * 1024 ** 2 : 16 * 1024 ** 2) }
+  const output = async (file: string, folder = out) => {
+    try { return await bounded(join(folder, file), file === 'video.mp4' ? 32 * 1024 ** 2 : 16 * 1024 ** 2) }
     catch (error) {
       if (hasCode(error, 'ENOENT', 'invalid_file')) invalidMedia()
       throw error
@@ -106,21 +111,25 @@ export async function collectMedia(run: Run, dir: string, request: SceneRequest,
   } else if (request.action === 'decode') {
     if (report.width !== size.width || report.height !== size.height) invalidMedia()
     artifacts.push(await png(dir, 'frame.png', 'frame', await output('frame.png'), report))
-  } else {
-    const inspect = request.action === 'inspect'
-    const pages = inspect ? Math.ceil((report.sampledAt?.length ?? 0) / 6) : 1
-    if (pages < 1 || pages > 6) invalidMedia()
-    const names = await readdir(out)
-    if (inspect && names.filter(name => name.endsWith('.png')).length !== pages) invalidMedia()
-    for (let page = 1; page <= pages; page++) {
-      const file = inspect ? (page === 1 ? 'sheet.png' : `sheet-${page}.png`) : 'frame.png'
-      const checked = await run({ action: 'png' }, await output(file))
-      const facts = await reportFrom(checked)
-      if (facts.diagnostics.length || (!inspect && (facts.width !== size.width || facts.height !== size.height))) invalidMedia()
-      const data = await bounded(join(checked, 'frame.png'), 16 * 1024 ** 2)
-      artifacts.push(await png(dir, file, inspect ? 'storyboard' : 'frame', data, facts))
-      if (!inspect) Object.assign(report, size)
+  } else if (request.action === 'inspect') {
+    const sampleCount = report.sampledAt!.length
+    const files = sheetNames(sampleCount)
+    await checkPages(out, files)
+    const checked = await run({ action: 'sheets', sampleCount }, page => output(files[page - 1]!))
+    if ((await reportFrom(checked)).diagnostics.length) invalidMedia()
+    await checkPages(checked, files)
+    for (const [i, file] of files.entries()) {
+      const tiles = Math.min(6, sampleCount - 6 * i)
+      const width = tiles === 1 ? 960 : 1928
+      const height = Math.ceil(tiles / 2) * 576 - 8
+      artifacts.push(await png(dir, file, 'storyboard', await output(file, checked), { width, height }))
     }
+  } else {
+    const checked = await run({ action: 'png' }, await output('frame.png'))
+    const facts = await reportFrom(checked)
+    if (facts.diagnostics.length || facts.width !== size.width || facts.height !== size.height) invalidMedia()
+    artifacts.push(await png(dir, 'frame.png', 'frame', await output('frame.png', checked), facts))
+    Object.assign(report, size)
   }
   return { report, artifacts }
 }

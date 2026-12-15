@@ -163,6 +163,7 @@ class Clock(Scene):
     if (typeof stdin !== 'object' || !('data' in stdin)) throw Error('missing sandbox request')
     return JSON.parse(String(stdin.data))
   })
+  expect(operations().map(op => op.action)).toEqual(['inspect', 'sheets'])
   spawn.mockClear()
   const movie = await run(render)
   if (movie.action !== 'render' || !movie.reviewFrames) throw Error('missing verified review frames')
@@ -205,6 +206,72 @@ class Clock(Scene):
     { actualTime: .1, sha256: expected[1] }, repaired.reviewFrames[2], repaired.reviewFrames[3]] })
   expect(operations()).toMatchObject([{ action: 'verify', reviewFrames: [.1] }])
 }, 30000)
+
+it.skipIf(!available && process.env.KD1_REQUIRE_ISOLATION !== '1')('validates all storyboard pages at once and discards a damaged cache hit', async () => {
+  const ctx = new Context()
+  const processes = await ctx.plugin(LocalSubprocessRuntime)
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'kd1-pages-')))
+  ctx.provide('workingDirectory', { host: () => undefined, ensure: async () => cwd })
+  ctx.provide('sandboxPolicy', { resolve: () => ({ workspaceRoot: cwd, mode: 'danger-full-access' }) })
+  const agent = { session: { id: 'sheets' }, ctx } as Agent
+  const settings = config({ python, pythonScenes: true })
+  const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+  onTestFinished(async () => {
+    spawn.mockRestore()
+    await processes.dispose()
+    await rm(cwd, { recursive: true, force: true })
+  })
+  const source = 'still.py'
+  await writeFile(join(cwd, source), `from manimgx import Scene, Dot
+class Still(Scene):
+    def construct(self):
+        self.add(Dot())
+        self.wait(2)
+`)
+  const run = (n: number) => scene(ctx, agent, settings, { action: 'inspect', source, sceneClass: 'Still',
+    times: [...Array.from({ length: n - 1 }, (_, i) => i / 30), 'end'] }, new AbortController().signal)
+  const operations = () => spawn.mock.calls.map(([request]) => {
+    const stdin = request.stdio?.stdin
+    if (typeof stdin !== 'object' || !('data' in stdin)) throw Error('missing sandbox request')
+    return JSON.parse(String(stdin.data))
+  })
+  for (const n of [7, 14, 20, 21, 36]) {
+    spawn.mockClear()
+    const start = performance.now()
+    const result = await run(n)
+    if (result.action !== 'inspect') throw Error('missing inspection')
+    expect(operations()).toEqual([expect.objectContaining({ action: 'inspect' }), { action: 'sheets', sampleCount: n }])
+    expect(result.artifacts.map(a => a.path.split('/').pop())).toEqual(
+      ['sheet.png', 'sheet-2.png', 'sheet-3.png', 'sheet-4.png', 'sheet-5.png', 'sheet-6.png'].slice(0, Math.ceil(n / 6)))
+    if (process.env.KD1_FLOW_BENCHMARK) console.info({ samples: n, ms: performance.now() - start })
+    spawn.mockClear()
+    expect(await run(n)).toMatchObject({ cached: true, batchId: result.batchId })
+    expect(operations()).toEqual([])
+    if (n === 7) {
+      await rm(join(cwd, result.artifacts[1]!.path))
+      const repaired = await run(n)
+      expect(repaired).toMatchObject({ cached: false, artifacts: result.artifacts.map(({ sha256 }) => ({ sha256 })) })
+      expect(repaired.batchId).not.toEqual(result.batchId)
+    }
+  }
+  // The scene can forge a success report and even the first page, but not the independent verifier.
+  await writeFile(join(cwd, source), `from PIL import Image
+import os, json
+Image.new('RGB',(1928,1720)).save('out/sheet.png')
+open('out/sheet-2.png','wb').write(b'broken')
+t = [i/30 for i in range(6)] + [2]
+with open('out/report.json','w') as f:
+    coverage = dict(strategy='fast',checkedFrames=7,maxGap=54/30,budgetExhausted=False,reasons=['sampled'],intervals=[])
+    json.dump(dict(layout='passed',checkedAt=t,sampledAt=t,timeline=[],duration=61/30,fps=30,diagnostics=[],temporalCoverage=coverage),f)
+os._exit(0)`)
+  spawn.mockClear()
+  await expect(run(7)).rejects.toMatchObject({ code: 'invalid_media' })
+  expect(operations().at(-1)).toEqual({ action: 'sheets', sampleCount: 7 })
+  expect(await readdir(join(cwd, 'kd1-experiments/attempts'))).toEqual([])
+  const dirs = await readdir(join(cwd, 'kd1-experiments'))
+  const id = dirs.find(d => d.startsWith('scene_'))!
+  expect(await readdir(join(cwd, 'kd1-experiments', id))).toEqual(['1'])
+}, 90000)
 
 it.skipIf(!available && process.env.KD1_REQUIRE_ISOLATION !== '1')('measures only a fully inspected immutable snapshot, without instantiating or rendering it', async () => {
   const ctx = new Context()

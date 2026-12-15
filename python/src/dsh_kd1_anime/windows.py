@@ -21,8 +21,9 @@ security = c.WinDLL('advapi32', use_last_error=True)
 kernel.CreateJobObjectW.restype = w.HANDLE
 MIB = 1024 ** 2
 SYSTEM = Path(os.environ['SystemRoot']) / 'System32'
+SHEETS = ('sheet.png', *(f'sheet-{n}.png' for n in range(2, 7)))
 OUTPUTS = {
-    'inspect': ['sheet.png', *(f'sheet-{n}.png' for n in range(2, 7))],
+    'inspect': SHEETS, 'sheets': SHEETS,
     'measure': [], 'frame': ['frame.png'], 'render': ['video.mp4'],
     'png': ['frame.png'], 'decode': ['frame.png'], 'probe': [], 'narrate': ['video.mp4'],
     'verify': ['poster.png', *(f'review-{n}.png' for n in range(1, 5))],

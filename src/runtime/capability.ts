@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { workerIdentity } from './identity.js'
 import { root } from '../config.js'
+import { invalidMedia, sheetNames } from '../scenes/protocol.js'
 
 const windows = process.platform === 'win32'
 const launcher = join(root, 'python/src/dsh_kd1_anime', windows ? 'windows.py' : 'isolation.py')
@@ -17,10 +18,12 @@ export function launcherEnv(): NodeJS.ProcessEnv {
 
 const execute = promisify(execFile)
 
-export async function command(python: string, action: string, dir: string, assets: string[] = []) {
+export async function command(python: string, action: string, dir: string, assets: string[] = [], sampleCount?: number) {
   const flags = ['-I', '-B', '-S', launcher]
+  if (action === 'sheets' ? assets.length : sampleCount !== undefined) invalidMedia()
   if (!windows) {
-    return { argv: ['/usr/bin/python3', ...flags, python, action, ...(action === 'probe' ? [] : [dir, ...assets])] }
+    const inputs = action === 'sheets' ? [String(sheetNames(sampleCount ?? 0).length)] : assets
+    return { argv: ['/usr/bin/python3', ...flags, python, action, ...(action === 'probe' ? [] : [dir, ...inputs])] }
   }
   const profile = 'KD1.' + randomUUID().replaceAll('-', '')
   return {

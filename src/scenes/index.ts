@@ -7,11 +7,12 @@ import type { PluginConfig } from '../config.js'
 import { Failure, invalid } from '../contracts.js'
 import { bounded, digest, directory, hasCode } from '../results/media.js'
 import { workerIdentity } from '../runtime/identity.js'
+import { timed } from '../runtime/timing.js'
 import { workspace } from '../runtime/index.js'
 import { isolate } from '../runtime/isolation.js'
 import { isolationAvailable, isolationPlatform } from '../runtime/capability.js'
 import { collectMedia, collectReview, verifyVideo, type Run, type Verification } from './media.js'
-import { evidence, frameTime, invalidMedia, reviewTimes, type Execution, type Moment, type SceneCall, type SceneRequest } from './protocol.js'
+import { evidence, frameTime, invalidMedia, reviewTimes, sheetNames, type Execution, type Moment, type SceneCall, type SceneRequest } from './protocol.js'
 import { declarations, instance } from './parameters.js'
 import { describe } from './history.js'
 import { saveLesson } from './selection.js'
@@ -226,13 +227,21 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
     const run: Run = async (operation, data) => {
       await check()
       const sandbox = await mkdtemp(join(attempt, 'run-'))
-      const file = operation.action === 'png' ? 'input.png' :
-        ['verify', 'decode'].includes(operation.action) ? 'input.mp4' : 'scene.py'
-      await writeFile(join(sandbox, file), data, { mode: 0o400, flag: 'wx', signal })
-      if (operation.assets) {
-        for (const [name, bytes] of assets) await writeFile(join(sandbox, name), bytes, { mode: 0o400, flag: 'wx', signal })
+      const stage = (name: string, bytes: Buffer) => writeFile(join(sandbox, name), bytes, { mode: 0o400, flag: 'wx', signal })
+      if (operation.action === 'sheets') {
+        if (typeof data !== 'function' || operation.assets) invalidMedia()
+        for (const [i, file] of sheetNames(operation.sampleCount!).entries()) {
+          await check()
+          await stage(file, await data(i + 1))
+        }
+      } else {
+        if (typeof data === 'function') invalidMedia()
+        const file = operation.action === 'png' ? 'input.png' :
+          ['verify', 'decode'].includes(operation.action) ? 'input.mp4' : 'scene.py'
+        await stage(file, data)
+        if (operation.assets) for (const [name, bytes] of assets) await stage(name, bytes)
       }
-      await isolate(ctx, agent, signal, settings, sandbox, operation)
+      await timed(operation.action, 'isolate', () => isolate(ctx, agent, signal, settings, sandbox, operation))
       return directory(join(sandbox, 'out'))
     }
     let batch: Batch
@@ -242,7 +251,8 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
       verification = await verifyVideo(run, hit.video!, batch.options.preset, batch.report.duration!, missing)
       if (batch.report.audio !== undefined && batch.report.audio !== verification.facts.audio) invalidMedia()
     } else {
-      const collected = await collectMedia(run, await directory(publish, true), request, input, reviews?.requested)
+      const staged = await directory(publish, true)
+      const collected = await timed(args.action, 'collect', () => collectMedia(run, staged, request, input, reviews?.requested))
       verification = collected.verification
       batch = { action: args.action, key, id: randomUUID(), createdAt: Date.now(),
         snapshot: digest(JSON.stringify(meta)), options, report: collected.report, artifacts: collected.artifacts }
@@ -255,7 +265,7 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
     }
     // Publish the verified parent first. Cancellation or disk pressure can leave
     // fewer children, never a review frame pointing at an uncommitted movie.
-    const published = hit ? current! : await commit(dir, attempt, code, meta, parent, current, batch, check)
+    const published = hit ? current! : await timed(args.action, 'commit', () => commit(dir, attempt, code, meta, parent, current, batch, check))
     if (reviews && verification?.facts.reviewTimes) {
       for (const [index, at] of verification.facts.reviewTimes.entries()) {
         if (at === null) continue
@@ -266,7 +276,7 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
           const options = decodedOptions(batch, at)
           const frame: Batch = { action: 'frame', id: randomUUID(), key: batchKey(meta, 'frame', options),
             createdAt: Date.now(), snapshot: published.hash, options, ...media }
-          await commit(dir, attempt, code, meta, undefined, published, frame, check)
+          await timed('frame', 'commit', () => commit(dir, attempt, code, meta, undefined, published, frame, check))
           reviews.frames.set(at, frame)
         } catch (error) {
           if (!hasCode(error, 'ENOSPC', 'EDQUOT')) throw error

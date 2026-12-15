@@ -168,6 +168,37 @@ ${example}`
     expect(await readFile(secret, 'utf8')).toBe('sensitive')
   }, 20000)
 
+  it('分镜校验只接受完整、非链接且无额外素材的固定页集', async () => {
+    const s = await session()
+    const request = { action: 'sheets', sampleCount: 7 } as const
+    const page = PNG.sync.write(new PNG({ width: 960, height: 568 }))
+    const full = PNG.sync.write(new PNG({ width: 1928, height: 1720 }))
+    const external = join(s.dir, 'valid.png')
+    await writeFile(external, page)
+    for (const kind of ['missing', 'extra', 'symlink', 'link', 'assets', 'revoked']) {
+      const cwd = await s.stage(full, 'sheet.png')
+      const second = join(cwd, 'sheet-2.png')
+      if (kind === 'symlink') await symlink(external, second)
+      else if (kind === 'link') await link(external, second)
+      else if (kind !== 'missing') await writeFile(second, page)
+      if (kind === 'extra') await writeFile(join(cwd, 'sheet-3.png'), page)
+      if (kind === 'revoked') s.state.mode = 'read-only'
+      const call = s.run(cwd, kind === 'assets' ? { ...request, assets: ['valid.png'] } : request)
+      await expect(call).rejects.toMatchObject({ code: kind === 'revoked' ? 'read_only' : 'invalid_media' })
+    }
+    expect(await readFile(external)).toEqual(page)
+  })
+
+  it('取消正在校验的分镜批次，不能返回部分结果', async () => {
+    const s = await session()
+    const full = PNG.sync.write(new PNG({ width: 1928, height: 1720 }))
+    const cwd = await s.stage(full, 'sheet.png')
+    for (let i = 2; i <= 6; i++) await writeFile(join(cwd, `sheet-${i}.png`), full)
+    const observer = watch(cwd, (_, name) => { if (name === 'out') s.controller.abort(new Error('停止整批校验')) })
+    onTestFinished(() => observer.close())
+    await expect(s.run(cwd, { action: 'sheets', sampleCount: 36 })).rejects.toThrow('停止整批校验')
+  }, 15000)
+
   it('受限工作区真实渲染，独立验证、解码和清洗画面', async () => {
     const s = await session()
     const sandbox = await s.ctx.plugin(LocalSandboxProvider)

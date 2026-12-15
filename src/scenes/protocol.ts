@@ -27,7 +27,8 @@ export type SceneCall = Execution | Selection | Query | { action: 'notes'; exper
 export type SceneRequest = {
   parameters?: Values
   strategy?: Strategy
-  action: 'inspect' | 'frame' | 'render' | 'measure' | 'verify' | 'decode' | 'png'
+  action: 'inspect' | 'frame' | 'render' | 'measure' | 'verify' | 'decode' | 'png' | 'sheets'
+  sampleCount?: number
   quantities?: string[]
   duration?: number
   sceneClass?: string
@@ -36,6 +37,11 @@ export type SceneRequest = {
   reviewFrames?: Moment[]
   at?: Moment
   preset?: Preset
+}
+
+export function sheetNames(sampleCount: number): string[] {
+  if (!Number.isInteger(sampleCount) || sampleCount < 1 || sampleCount > 36) invalidMedia()
+  return Array.from({ length: Math.ceil(sampleCount / 6) }, (_, i) => i ? `sheet-${i + 1}.png` : 'sheet.png')
 }
 
 const hints = {

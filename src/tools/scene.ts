@@ -5,6 +5,7 @@ import { defineTool, ToolContextUnavailableError, type InferValue } from '@deeps
 import type { PluginConfig } from '../config.js'
 import { Failure } from '../contracts.js'
 import { workspace } from '../runtime/index.js'
+import { startTiming, timed } from '../runtime/timing.js'
 import type { PythonSetup } from '../runtime/setup.js'
 import { scene } from '../scenes/index.js'
 import { parseToolCall } from '../scenes/protocol.js'
@@ -95,15 +96,19 @@ export function registerScene(ctx: Context, settings: PluginConfig, queue: Rende
       const { agent, signal } = exec
       signal.throwIfAborted()
       if (!agent) throw new ToolContextUnavailableError('学习场景需要本地会话。')
+      let finish: ReturnType<typeof startTiming>
       try {
         const args = parseToolCall(input)
+        finish = startTiming(args.action === 'render' && args.background ? 'enqueue' : args.action, 'tool')
+        let dequeued: ReturnType<typeof startTiming>
         const execute = args.action !== 'describe' && args.action !== 'select' && args.action !== 'notes'
         if (execute && disabled) throw new Failure('execution_denied', `${disabled}。请直接解释或交付未执行的源码，禁止用 shell 绕过。`)
         const run = async (control: AbortSignal) => {
+          dequeued?.()
           try {
             if (execute && setup) {
               await workspace(ctx, agent, control)
-              await setup.wait(control)
+              await timed(args.action, 'setup', () => setup.wait(control))
             }
             return await scene(ctx, agent, settings, args, control)
           } catch (error) { return reportFailure(error, control) }
@@ -111,27 +116,30 @@ export function registerScene(ctx: Context, settings: PluginConfig, queue: Rende
         if (args.action === 'render' && args.background) {
           const jobs = ctx.get('jobs')
           if (!jobs) throw new ToolContextUnavailableError('当前宿主没有后台任务服务，请使用前台模式。')
+          dequeued = startTiming(args.action, 'queue')
           const jobId = jobs.start({
             kind: 'kd1', label: `原生场景 · ${args.experimentId} · ${args.revision}`, owner: agent.id,
-            toolCall: { callId: exec.callId, rootCallId: exec.rootCallId }, run: () => renderJob(queue, async control => {
+            toolCall: { callId: exec.callId, rootCallId: exec.rootCallId }, run: () => renderJob(queue, control => timed('render', 'tool', async () => {
               const value = await run(control)
               if ('batchId' in value) publishResult(agent, exec.callId, value, ctx)
               return value
-            }),
+            })),
           })
           return { kind: 'background' as const, jobId }
         }
+        if (args.action !== 'describe') dequeued = startTiming(args.action, 'queue')
         const value = args.action === 'describe' ? await run(signal) : await queue.run(signal, run)
         const workspaceId = eventRef(ctx, agent)
         const preview = 'artifacts' in value && value.artifacts.find(a => a.kind !== 'video')
-        const delivery = preview ? await deliver(ctx, agent, signal, {
+        const delivery = preview ? await timed(args.action, 'attachment', async () => deliver(ctx, agent, signal, {
           experimentId: value.experimentId, revision: value.revision,
           path: join(await workspace(ctx, agent, signal), preview.path), bytes: preview.bytes, sha256: preview.sha256,
-        }, exec.parent !== undefined) : { visualReview: args.action === 'measure'
+        }, exec.parent !== undefined)) : { visualReview: args.action === 'measure'
           ? '场景计算值，不是独立验算；未绘图。' : '仅返回记录或诊断，未进行视觉复核。' }
         return { kind: 'foreground', ...value, workspaceId, visualReview: delivery.visualReview,
           ...(delivery.image && { image: { ...delivery.image } }) } as InferValue<typeof output>
       } catch (error) { return reportFailure(error, signal) }
+      finally { finish?.() }
     },
     output: {
       schema: output,

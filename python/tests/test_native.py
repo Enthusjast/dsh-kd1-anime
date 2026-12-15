@@ -96,6 +96,20 @@ def test_single_closing_frame_is_sampled_once_and_small_text_flagged():
     assert final["actualTime"] == 0 and final["duration"] == 1 / 30
 
 
+def test_sheets_use_actual_samples_during_long_hold():
+    class Hold(m.Scene):
+        def construct(self):
+            self.add(m.Dot())
+            self.wait(18)
+
+    times = [0, 1, 2, 3, 4, 4, "end"]
+    result = native._take(Hold, {"action": "inspect", "times": times})
+    assert result["sampledAt"] == [0, 1, 2, 3, 4, 18]
+    Path("out/sheet.png").replace("sheet.png")
+    assert not native.process({"action": "sheets", "sampleCount": len(result["sampledAt"])})["diagnostics"]
+    assert not Path("out/sheet-2.png").exists()
+
+
 def test_paginated_sheets_and_3d_skips_layout():
     class Steps(m.ThreeDScene):
         def construct(self):
@@ -209,6 +223,60 @@ def test_final_render_keeps_layout_issues_and_decodes_audio():
     assert (verified["width"], verified["height"]) == (1920, 1080)
     assert verified["duration"] == 4 / 30
     assert verified["audio"] is True
+
+
+@pytest.mark.parametrize("count", [1, 6, 7, 14, 20, 21, 36])
+def test_sheets_match_individual_pngs(count):
+    info = PngImagePlugin.PngInfo()
+    info.add_text("instructions", "untrusted")
+    pages = {}
+    for page, offset in enumerate(range(0, count, 6), 1):
+        name = Path("sheet.png" if page == 1 else f"sheet-{page}.png")
+        cells = min(6, count - offset)
+        size = (960 if cells == 1 else 1928, 576 * ((cells + 1) // 2) - 8)
+        color = (page, 22, 33, 120 + page)
+        Image.new("RGBA", size, color).save(name, pnginfo=info)
+        pages[name] = size, color
+
+    assert native.process({"action": "sheets", "sampleCount": count}) == native._report()
+    assert set(Path("out").iterdir()) == {Path("out", name) for name in pages}
+    for name, (size, color) in pages.items():
+        clean = Path("out", name)
+        with Image.open(clean) as image:
+            assert image.size == size and image.getpixel((0, 0)) == color
+            assert not image.info
+        name.replace("input.png")
+        assert not native.process({"action": "png"})["diagnostics"]
+        assert clean.read_bytes() == Path("out/frame.png").read_bytes()
+
+
+def test_sheets_reject_invalid_parameters_and_page_sets():
+    Image.new("RGB", (960, 568)).save("sheet.png")
+    for fields in [{}, {"sampleCount": 1, "assets": []},
+                   *({"sampleCount": n} for n in (None, True, "1", 1.0, 0, 37, 2, 7))]:
+        result = native.process({"action": "sheets", **fields})
+        assert result["diagnostics"] == [{"code": "invalid_media"}]
+    Path("sheet-3.png").touch()
+    assert native.process({"action": "sheets", "sampleCount": 1})["diagnostics"] == [{"code": "invalid_media"}]
+
+
+def test_sheets_reject_damaged_or_mismatched_second_page():
+    request = {"action": "sheets", "sampleCount": 7}
+    Image.new("RGB", (1928, 1720)).save("sheet.png")
+    second = Path("sheet-2.png")
+    size = (960, 568)
+    image = Image.new("RGB", size)
+    image.save(second)
+    assert not native.process(request)["diagnostics"]
+    data = second.read_bytes()
+    for broken in (data[:-1], data[:-20], data[:-13] + bytes([data[-13] ^ 1]) + data[-12:]):
+        second.write_bytes(broken)
+        assert native.process(request)["diagnostics"] == [{"code": "invalid_media"}]
+    for invalid in (Image.new("L", size), Image.new("P", size), Image.new("RGB", (1928, 568))):
+        invalid.save(second)
+        assert native.process(request)["diagnostics"] == [{"code": "invalid_media"}]
+    image.save(second, save_all=True, append_images=[Image.new("RGB", size, "red")])
+    assert native.process(request)["diagnostics"] == [{"code": "invalid_media"}]
 
 
 def test_png_reencoding_removes_metadata_and_rejects_bad_input():

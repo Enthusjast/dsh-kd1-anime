@@ -70,7 +70,7 @@ dsh plugin --profile kd1-smoke add "$work"/*.tgz
 bundle="$profile/node_modules/dsh-kd1-anime"
 version=$(node -p "require('$bundle/package.json').version")
 managed="$HOME/.local/share/dsh-kd1-anime"
-marker="$managed/$version-cards/.kd1-ready"
+marker="$managed/$version-flow/.kd1-ready"
 printf '%s\n' '- insert:' '    - id: kd1-smoke-driver' '      name: ./profile-driver.mjs' > "$work/check.yml"
 run() {
   KD1_STAGE=$1 timeout 870s dsh --profile kd1-smoke --patch "$work/check.yml" --no-open --port 0 2>&1 | sed -E 's/\?token=[^ ]+/?token=REDACTED/g' | tee "$work/run.log"

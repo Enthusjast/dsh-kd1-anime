@@ -2,7 +2,7 @@ import { readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 import { Failure, invalid } from '../contracts.js'
 import { bounded, digest, directory, hasCode } from '../results/media.js'
-import { frameTime, parseCall, validateReport, type Moment, type Report, type Strategy } from './protocol.js'
+import { frameTime, parseCall, sheetNames, validateReport, type Moment, type Report, type Strategy } from './protocol.js'
 import { declarations, instance, type Values } from './parameters.js'
 
 export type Source = {
@@ -124,6 +124,7 @@ export async function batches(snap: Snapshot) {
       if (batch.artifacts.length || !batch.report?.measurement) corrupted()
       validateReport(batch.report, { action: batch.action, ...options, duration: batch.report.duration })
     } else validateReport(batch.report, { action: batch.action, ...options })
+    if (batch.action === 'inspect' && batch.artifacts.length && !hasStoryboards(batch)) corrupted()
     result.push(batch)
   }
   const byId = new Map(result.map(b => [b.id, b]))
@@ -209,9 +210,15 @@ export async function commit(dir: string, attempt: string, code: Buffer, meta: S
   return live
 }
 
+function hasStoryboards(b: Batch) {
+  const count = b.report.sampledAt?.length
+  if (!count) return false
+  const files = sheetNames(count)
+  return files.length === b.artifacts.length && b.artifacts.every((a, i) => a.kind === 'storyboard' && a.file === files[i])
+}
+
 export function fullInspection(b: Batch) {
-  return b.action === 'inspect' && !b.report.partial && b.report.duration && b.report.sampledAt?.length &&
-    b.report.layout !== 'unchecked' && b.artifacts.length && b.artifacts.every(a => a.kind === 'storyboard')
+  return b.action === 'inspect' && !b.report.partial && !!b.report.duration && b.report.layout !== 'unchecked' && hasStoryboards(b)
 }
 
 export function readiness(batch: Batch, inspection?: Batch) {

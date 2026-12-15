@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -26,9 +27,11 @@ class WindowsScenes(unittest.TestCase):
             sentinel = root / 'private.txt'
             sentinel.write_text('private')
 
-            def run(action, source=None, video=None, **options):
-                box = root / action
+            def run(action, source=None, video=None, *, box=None, sheets=(), error=None, **options):
+                box = box or root / action
                 box.mkdir()
+                for page in sheets:
+                    shutil.copyfile(page, box / page.name)
                 if source:
                     (box / 'scene.py').write_text(source, encoding='utf-8')
                 if video:
@@ -40,7 +43,7 @@ class WindowsScenes(unittest.TestCase):
                 self.assertEqual(result.stdout, b'ready')
                 if action != 'probe':
                     report = json.loads((box / 'out/report.json').read_bytes())
-                    self.assertEqual(report['diagnostics'], [])
+                    self.assertEqual(report['diagnostics'], [{'code': error}] if error else [])
                     return report
 
             run('probe')
@@ -67,6 +70,23 @@ class Lesson(m.Scene):
         self.play(point.animate.shift(2*m.RIGHT), run_time=0.3)
 '''
             run('inspect', lesson, sceneClass='Lesson')
+            for count in (7, 21):
+                with self.subTest(sampleCount=count):
+                    raw = root / f'inspect-{count}'
+                    clean = root / f'sheets-{count}'
+                    times = [n / 30 for n in range(count - 1)] + ['end']
+                    inspection = run('inspect', lesson + '        self.wait(1)\n', box=raw, sceneClass='Lesson', times=times)
+                    self.assertEqual(len(inspection['sampledAt']), count)
+                    names = ['sheet.png', 'sheet-2.png'] if count == 7 else ['sheet.png', 'sheet-2.png', 'sheet-3.png', 'sheet-4.png']
+                    pages = [raw / 'out' / name for name in names]
+                    run('sheets', box=clean, sheets=pages, sampleCount=count)
+                    self.assertEqual({p.name for p in (clean / 'out').iterdir() if p.stat().st_size}, {'report.json', *names})
+                    if count == 21:
+                        with pages[1].open('r+b') as page:
+                            page.truncate(32)
+                        damaged = root / 'damaged'
+                        run('sheets', box=damaged, sheets=pages, sampleCount=count, error='invalid_media')
+                        self.assertEqual((damaged / 'out' / names[1]).stat().st_size, 0)
             run('render', lesson, sceneClass='Lesson', preset='draft')
             movie = (root / 'render/out/video.mp4').read_bytes()
             self.assertGreater(len(movie), 500)

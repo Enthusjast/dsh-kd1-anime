@@ -18,7 +18,7 @@ SOURCE = Path("scene.py")
 OUT = Path("out")
 SIZES = {"draft": (1280, 720), "final": (1920, 1080)}
 # GX Sheets: 960×540 tiles, 28 px captions, 8 px gutters, at most 2×3.
-SHEET_SIZES = {(960, 568), (1928, 568), (1928, 1144), (1928, 1720)}
+SHEET_SIZES = ((960, 568), (1928, 568), (1928, 1144), (1928, 1144), (1928, 1720), (1928, 1720))
 FPS = 30
 MAX_FRAMES = 20 * FPS
 MAX_SAMPLES = 36
@@ -302,18 +302,42 @@ def _scene(request):
     return _take(kind, request)
 
 
-def _png():
-    source = Path("input.png")
-    with Image.open(source, formats=["PNG"]) as image:
-        if ((image.size not in SHEET_SIZES and image.size not in SIZES.values())
-                or image.mode not in ("RGB", "RGBA") or image.is_animated):
+def _clean_png(source: Path, target: Path, expected: tuple[int, int] | None = None):
+    with source.open("rb") as stream:
+        # Pillow's verify stops at the IEND header, before its CRC.
+        stream.seek(-12, 2)
+        if stream.read(12) != b"\0\0\0\0IEND\xaeB`\x82":
             raise Rejected("invalid_media")
-        image.verify()
-    with Image.open(source, formats=["PNG"]) as image:
-        image.load()
-        image.info.clear()
-        image.save(OUT / "frame.png")
-        return _report(width=image.width, height=image.height)
+        with Image.open(stream, formats=["PNG"]) as image:
+            valid_size = (image.size == expected if expected is not None else
+                          image.size in SHEET_SIZES or image.size in SIZES.values())
+            if not valid_size or image.mode not in ("RGB", "RGBA") or image.is_animated:
+                raise Rejected("invalid_media")
+            image.verify()
+        with Image.open(stream, formats=["PNG"]) as image:
+            image.load()
+            image.info.clear()
+            image.save(target)
+            return image.size
+
+
+def _png():
+    width, height = _clean_png(Path("input.png"), OUT / "frame.png")
+    return _report(width=width, height=height)
+
+
+def _sheets(request):
+    count = request.get("sampleCount")
+    if request.keys() != {"action", "sampleCount"} or type(count) is not int or not 1 <= count <= MAX_SAMPLES:
+        raise Rejected("invalid_media")
+    pages = (count + 5) // 6
+    names = [Path("sheet.png"), *(Path(f"sheet-{page}.png") for page in range(2, pages + 1))]
+    if set(Path().glob("sheet*.png")) != set(names):
+        raise Rejected("invalid_media")
+    for page, name in enumerate(names):
+        cells = min(count - page * 6, 6)
+        _clean_png(name, OUT / name, SHEET_SIZES[cells - 1])
+    return _report()
 
 
 def _video(request):
@@ -444,6 +468,8 @@ def process(request):
             return _measure(request)
         if action == "png":
             return _png()
+        if action == "sheets":
+            return _sheets(request)
         if action in {"verify", "decode"}:
             return _video(request)
         if action == "narrate":
@@ -457,7 +483,7 @@ def process(request):
         # Neither exception text nor stdout from the scene belongs in a report.
         if action == "measure" and not isinstance(error, Rejected):
             return _report(diagnostics=[{"code": "measurement_failed"}])
-        return _error(error, action in {"verify", "decode", "png", "narrate"})
+        return _error(error, action in {"verify", "decode", "png", "sheets", "narrate"})
 
 
 if __name__ == "__main__":

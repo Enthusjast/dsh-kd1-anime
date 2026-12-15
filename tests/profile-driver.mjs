@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, watch, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { channel } from 'node:diagnostics_channel'
 
 export const inject = ['agents', 'agentPresets', 'tools', 'skills', 'jobs', 'connection', 'sessionController', 'sessionQuery']
 const stage = process.env.KD1_STAGE
@@ -15,6 +16,9 @@ async function exercise(ctx) {
     sessionId: randomUUID(), meta: { cwd: process.cwd() },
     setup: async scope => { await ctx.agentPresets.mount(scope, 'standard') },
   })
+  const flow = channel('kd1.flow')
+  const sample = entry => console.log('KD1_FLOW', JSON.stringify(entry))
+  if (process.env.KD1_FLOW_BENCHMARK === '1') flow.subscribe(sample)
   try {
     const { agent } = handle
     const transport = ctx.connection.createSharedFetchHandler('/api')
@@ -153,7 +157,10 @@ async function exercise(ctx) {
     assert.equal(movie.artifacts[0].kind, 'video')
     assert.equal(movie.reviewFrames[2].videoTarget.batchId, movie.batchId)
     await writeFile('baseline.json', JSON.stringify({ ...target, sessionId: agent.session.id, batchId, video: movie.artifacts[0].sha256 }))
-  } finally { await handle.dispose() }
+  } finally {
+    flow.unsubscribe(sample)
+    await handle.dispose()
+  }
 }
 
 export function apply(ctx) {

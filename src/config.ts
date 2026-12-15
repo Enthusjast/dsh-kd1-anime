@@ -13,7 +13,8 @@ export function config(raw: unknown = {}): Config {
       Object.keys(raw).some(k => !['python', 'timeoutMs'].includes(k))) {
     throw new Error('kd1: 配置只能包含 python 与 timeoutMs')
   }
-  const { python = join(environment, 'bin', 'python'), timeoutMs = 120000 } = raw as Partial<Config>
+  const executable = process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
+  const { python = join(environment, executable), timeoutMs = 120000 } = raw as Partial<Config>
   if (typeof python !== 'string' || !isAbsolute(python) || python.includes('\0')) {
     throw new Error('kd1: python 必须是专用解释器绝对路径')
   }

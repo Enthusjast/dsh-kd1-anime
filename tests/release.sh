@@ -22,8 +22,9 @@ dsh --profile kd1-smoke --from-default-profile web --dump-config > "$work/before
 dsh plugin --profile kd1-smoke add "$work"/*.tgz
 bundle="$profile/node_modules/dsh-kd1-anime"
 [[ ! -e "$bundle/python/.venv" && ! -e "$bundle/python/tests" && ! -e "$bundle/src" ]]
-node "$bundle/dist/env.js" setup
-node "$bundle/dist/env.js" doctor
+tar -xzf "$work"/*.tgz -C "$work"
+node "$work/package/dist/env.js" setup
+node "$work/package/dist/env.js" doctor
 printf '%s\n' '- insert:' '    - id: kd1-smoke-driver' '      name: ./profile-driver.mjs' > "$work/check.yml"
 run() {
   timeout 90s dsh --profile kd1-smoke --patch "$work/check.yml" --no-open --port 0 2>&1 | sed -E 's/\?token=[^ ]+/?token=REDACTED/g' | tee "$work/run.log"

@@ -39,11 +39,12 @@ export async function keys(input: Request, python: string) {
   })
   const lock = digest(await readFile(join(root, 'python/uv.lock')))
   // A venv can be rebuilt in place while its python symlink still points at the same binary.
-  const libraries = await Promise.all(['3.13', '3.14'].map(async minor => {
-    const path = join(dirname(python), '..', 'lib', 'python' + minor, 'site-packages')
+  const folders = process.platform === 'win32' ? ['Lib'] : ['lib/python3.13', 'lib/python3.14']
+  const libraries = await Promise.all(folders.map(async folder => {
+    const path = join(dirname(python), '..', folder, 'site-packages')
     try {
       const info = await stat(path)
-      return [minor, info.dev, info.ino, info.mtimeMs, await workerFingerprint(path)]
+      return [folder, info.dev, info.ino, info.mtimeMs, await workerFingerprint(path)]
     } catch (error) {
       if (!hasCode(error, 'ENOENT')) throw error
       return null

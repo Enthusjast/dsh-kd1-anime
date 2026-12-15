@@ -4,12 +4,11 @@ import { mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { config, environment, root } from './config.js'
-import { directory } from './results/media.js'
 
 function invoke(file: string, args: string[], cwd: string) {
   const result = spawnSync(file, args, {
     stdio: 'inherit', cwd, timeout: 300000,
-    env: { ...process.env, UV_PROJECT_ENVIRONMENT: environment },
+    env: { ...process.env, PYTHONHOME: undefined, PYTHONPATH: undefined, UV_PROJECT_ENVIRONMENT: environment },
   })
   if (result.error) console.error(result.error.message)
   return result.status === 0
@@ -19,7 +18,7 @@ const [, , command, target] = process.argv
 if (command === 'setup') {
   if (!invoke('uv', ['sync', '--project', join(root, 'python'), '--frozen', '--no-dev',
     '--no-editable', '--reinstall-package', 'dsh-kd1-anime', '--python', '3.13'], root)) {
-    console.error('请安装 uv 并检查 Python 3.13、PyPI 连接和目录权限。')
+    console.error('请安装 uv 并检查 Python 3.13、PyPI 连接和目录权限。TokenWorks 0.3.2 自带的 Python 3.12 不满足 ManimGX 要求。')
     process.exitCode = 1
   } else console.log('已安装：' + config().python)
 } else if (command === 'doctor') {
@@ -43,8 +42,8 @@ if (command === 'setup') {
     if (spawnSync('ffmpeg', ['-version']).status !== 0) console.log('未安装 FFmpeg CLI，仅扩展媒体功能不可用。')
   } finally { rmSync(cwd, { recursive: true, force: true }) }
 } else if (command === 'clear-cache' && target) {
-  const experiments = await directory(join(realpathSync(target), 'kd1-experiments'))
-  const artifacts = await directory(join(experiments, 'artifacts'))
+  const artifacts = join(realpathSync(target), 'kd1-experiments', 'artifacts')
+  if (realpathSync(artifacts) !== artifacts) throw new Error('拒绝清理通过链接指向的产物目录。')
   let count = 0
   for (const entry of readdirSync(artifacts, { withFileTypes: true })) {
     if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) continue

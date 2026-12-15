@@ -1,7 +1,7 @@
 {
   "name": "dsh-kd1-anime",
   "version": "0.2.0",
-  "description": "Turn learner-chosen topics into local ManimGX diagrams and animations in DeepSeek Harness",
+  "description": "Local ManimGX learning diagrams and animations for TokenWorks 0.3.2 (DeepSeek Harness 0.3.0-rc.2)",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -29,7 +29,7 @@
     "node": "^24.22.3 || >=26.13.1",
     "dsh": "0.3.0-rc.2"
   },
-  "packageManager": "pnpm@11.28.5",
+  "packageManager": "pnpm@11.29.1",
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",

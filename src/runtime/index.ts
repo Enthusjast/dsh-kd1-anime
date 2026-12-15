@@ -70,7 +70,10 @@ function environment(cwd: string): NodeJS.ProcessEnv {
   for (const key of Object.keys(scrubbedParentEnv())) env[key] = undefined
   return Object.assign(env, {
     HOME: cwd, TMPDIR: cwd, XDG_RUNTIME_DIR: cwd, XDG_CACHE_HOME: cwd,
-    PATH: '/usr/bin:/bin', LC_ALL: 'C.UTF-8',
+    ...(process.platform === 'win32' ? {
+      SystemRoot: process.env.SystemRoot, USERPROFILE: cwd, TEMP: cwd, TMP: cwd,
+      LOCALAPPDATA: cwd, APPDATA: cwd, PATH: `${process.env.SystemRoot}\\System32`,
+    } : { PATH: '/usr/bin:/bin', LC_ALL: 'C.UTF-8' }),
     OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', LP_NUM_THREADS: '2',
   })
 }

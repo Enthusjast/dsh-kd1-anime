@@ -33,7 +33,16 @@ export async function bounded(path: string, max: number) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const info = await handle.stat()
-    if (!info.isFile() || info.nlink !== 1 || await realpath(`/proc/self/fd/${handle.fd}`) !== path) unsafe()
+    if (!info.isFile() || info.nlink !== 1) unsafe()
+    if (process.platform === 'linux') {
+      if (await realpath(`/proc/self/fd/${handle.fd}`) !== path) unsafe()
+    } else {
+      // Desktop platforms without procfs: compare the opened handle to the canonical directory entry.
+      const entry = await lstat(path, { bigint: true })
+      const opened = await handle.stat({ bigint: true })
+      if (!entry.isFile() || !entry.ino || entry.ino !== opened.ino || entry.dev !== opened.dev ||
+          await realpath(path) !== path) unsafe()
+    }
     if (info.size <= 0 || info.size > max) throw new Failure('invalid_file', '文件为空或超过大小上限。')
     const bytes = Buffer.allocUnsafe(info.size)
     let n = 0

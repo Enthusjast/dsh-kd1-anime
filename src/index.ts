@@ -3,18 +3,20 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { BUNDLED_SKILL_RANK } from '@deepseek-ai/dsh-skill'
 import Schema from '@deepseek-ai/schemastery'
-import { config } from './config.js'
-import type { Config as ResolvedConfig } from './contracts.js'
+import { config, type PluginConfig } from './config.js'
+import { registerScene } from './tools/scene.js'
 import { registerTools } from './tools/index.js'
 import { RenderQueue } from './tools/queue.js'
 import { PythonSetup } from './runtime/setup.js'
 
 export const name = 'dsh-kd1-anime'
 export const inject = ['tools', 'skills', 'workingDirectory', 'sandboxPolicy', 'subprocess']
-export type Config = Partial<ResolvedConfig>
+export type Config = Partial<PluginConfig>
 export const Config: Schema<Config> = Schema.object({
   python: Schema.string().description('专用 Python 解释器的绝对路径'),
   timeoutMs: Schema.number().description('单次工作进程超时（毫秒）'),
+  pythonScenes: Schema.boolean().default(false).description('实验性原生 GX 场景：仅在本机严格隔离可用时执行。'),
+  sceneAssets: Schema.dict(Schema.string()).description('允许场景只读的素材：工作区相对路径到 SHA-256 的映射。'),
 })
 
 const directory = new URL('../skills/dsh-kd1-anime/', import.meta.url)
@@ -54,4 +56,5 @@ export function apply(ctx: Context, raw?: Config): void {
     return async () => { await Promise.all([queue.close(), setup?.close()]) }
   })
   registerTools(ctx, settings, queue, setup)
+  registerScene(ctx, settings, queue, setup)
 }

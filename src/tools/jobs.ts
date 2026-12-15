@@ -1,7 +1,6 @@
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { JobHooks, JobOutcome } from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-jobs/view'
-import type { Result } from '../contracts.js'
 import type { RenderQueue } from './queue.js'
 
 declare module '@deepseek-ai/dsh-jobs/view' {
@@ -11,7 +10,7 @@ declare module '@deepseek-ai/dsh-jobs/view' {
 }
 
 // The host owns the job after start(); do not keep the originating call's signal.
-export function renderJob(queue: RenderQueue, render: (signal: AbortSignal) => Promise<Result>): JobHooks {
+export function renderJob<T extends { experimentId: string; revision: number }>(queue: RenderQueue, render: (signal: AbortSignal) => Promise<T>): JobHooks {
   const controller = new AbortController()
   const done = async (): Promise<JobOutcome> => {
     try {

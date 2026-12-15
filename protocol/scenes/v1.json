@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "time": {"type": "number", "minimum": 0, "maximum": 20},
+    "moment": {"anyOf": [{"$ref": "#/definitions/time"}, {"const": "end"}]},
+    "revision": {"type": "integer", "minimum": 1, "maximum": 999999999},
+    "id": {"type": "string", "pattern": "^(exp_[a-f0-9-]{36}|scene_[a-f0-9]{32})$"},
+    "call": {
+      "type": "object", "additionalProperties": false, "required": ["action"],
+      "properties": {
+        "action": {"enum": ["inspect", "frame", "render", "describe"]},
+        "experimentId": {"$ref": "#/definitions/id"},
+        "revision": {"$ref": "#/definitions/revision"},
+        "baseRevision": {"$ref": "#/definitions/revision"},
+        "source": {"type": "string", "minLength": 4, "maxLength": 256, "pattern": "^[^\\\\:\\u0000-\\u001f]+\\.py$"},
+        "sceneClass": {"type": "string", "pattern": "^[a-zA-Z_][a-zA-Z_0-9]{0,79}$"},
+        "assets": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}\\.(png|jpg|csv|json)$"}},
+        "times": {"type": "array", "items": {"$ref": "#/definitions/moment"}, "minItems": 1, "maxItems": 36, "uniqueItems": true},
+        "at": {"$ref": "#/definitions/moment"},
+        "preset": {"enum": ["draft", "final"]},
+        "background": {"type": "boolean"}
+      },
+      "oneOf": [
+        {"required": ["source", "sceneClass"], "properties": {"action": {"const": "inspect"}, "revision": false, "at": false, "preset": false, "background": false}},
+        {"required": ["experimentId", "revision", "at"], "properties": {"action": {"const": "frame"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "background": false}},
+        {"required": ["experimentId", "revision"], "properties": {"action": {"const": "render"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "at": false}},
+        {"required": ["experimentId"], "properties": {"action": {"const": "describe"}, "source": false, "sceneClass": false, "assets": false, "baseRevision": false, "times": false, "at": false, "preset": false, "background": false}}
+      ]
+    },
+    "report": {
+      "type": "object", "additionalProperties": false,
+      "required": ["layout", "checkedAt", "timeline", "diagnostics"],
+      "properties": {
+        "layout": {"enum": ["passed", "issues", "skipped_3d", "unchecked"]},
+        "checkedAt": {"type": "array", "items": {"$ref": "#/definitions/time"}, "maxItems": 36},
+        "timeline": {"type": "array", "items": {"$ref": "#/definitions/time"}, "maxItems": 256},
+        "sampledAt": {"type": "array", "items": {"$ref": "#/definitions/time"}, "maxItems": 36},
+        "duration": {"type": "number", "minimum": 0, "maximum": 20},
+        "actualTime": {"$ref": "#/definitions/time"},
+        "fps": {"type": "number", "minimum": 1, "maximum": 60},
+        "width": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "height": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "partial": {"type": "boolean"},
+        "diagnostics": {
+          "type": "array", "maxItems": 64,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["code"],
+            "properties": {
+              "code": {"enum": ["syntax_error", "unsupported_api", "layout_overlap", "out_of_frame", "small_text", "layout_issue", "time_out_of_range", "dependency_missing", "runtime_error", "missing_scene", "sample_limit", "duration_limit", "invalid_media"]},
+              "time": {"$ref": "#/definitions/time"},
+              "sourceLine": {"type": "integer", "minimum": 1, "maximum": 131072}
+            }
+          }
+        }
+      }
+    }
+  }
+}

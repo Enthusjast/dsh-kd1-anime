@@ -16,6 +16,7 @@
     "cordis.patch.yml",
     "skills",
     "protocol/v2",
+    "protocol/scenes",
     "python/pyproject.toml",
     "python/uv.lock",
     "python/src/**/*.py"

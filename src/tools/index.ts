@@ -12,7 +12,7 @@ import { inputs, resultSchema, type Foreground } from './schema.js'
 
 const descriptions = {
   visualize: '按学习者自选主题绘制图解或动画。将内容编排为 scene 图元、文字及可选读数，topic 仅作标题。无需题型编号。先参考 dsh-kd1-anime 技能。',
-  compare: '从指定修订派生同尺度对照，列出改动、固定条件和数值差异。用 atTime 在同一秒对照。',
+  compare: '从指定修订派生同尺度对照，列出改动、固定条件和数值差异。用 atTime 在同一秒对照。只有 {参数名} 标签会更新，核对固定文字。',
   probe: '只读探查指定位置的量、单位和方法。parameters 是基准，effectiveParameters 是实际取值。只要读数时选 output:data，不生成图。',
 }
 

@@ -17,7 +17,7 @@ const element = {
     to: { ...numeric, description: '曲线的自变量 u 终点，默认 1。' },
     label: { ...string, description: '纯文本，支持 {参数名} 占位。' },
     color: { ...string, enum: shapes.color.enum },
-    start: numeric, end: numeric, dashed: { type: 'boolean' },
+    start: numeric, end: numeric, dashed: { type: 'boolean', description: '仅 line 和 curve 可设置虚线，其他图元请省略。' },
   },
 } as const
 const scene = {
@@ -32,7 +32,10 @@ const scene = {
     xLabel: string, yLabel: string, assumptions: { type: 'array', items: string },
     readings: {
       type: 'array', description: '按需给出最多 5 个数值读数。不需要计算的图解可省略。',
-      items: { type: 'object', additionalProperties: false, properties: { name: text, expr: coordinate, unit: string, label: string } },
+      items: { type: 'object', additionalProperties: false, properties: {
+        name: { ...text, description: 'ASCII 字母开头的标识符，如 progress。中文使用 label。' },
+        expr: coordinate, unit: { ...string, description: '无单位请省略或填 1，不要传空串。' }, label: string,
+      } },
     },
   },
 } as const

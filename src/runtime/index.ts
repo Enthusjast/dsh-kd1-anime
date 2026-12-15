@@ -19,7 +19,9 @@ const responseLimit = 256 * 1024
 const diagnosticLimit = 16 * 1024
 
 function sandboxUnavailable() {
-  return new Failure('sandbox_unavailable', '本机沙箱无法完整执行文件权限策略。请检查 dsh 沙箱配置，并确认解释器和依赖不在被隔离的 /tmp 下。')
+  return new Failure('sandbox_unavailable', process.platform === 'win32'
+    ? '当前 Windows 文件沙箱不提供完整约束。插件未执行绘图，可直接讲解或交付未运行的源码。'
+    : '本机沙箱无法完整执行文件权限策略。请检查 dsh 沙箱配置，并确认解释器和依赖不在被隔离的 /tmp 下。')
 }
 
 function requireLocal(ctx: Context, agent: Agent) {
@@ -50,13 +52,14 @@ async function physical(path: string) {
   }
 }
 
-export async function workspace(ctx: Context, agent: Agent, signal: AbortSignal): Promise<string> {
+export async function workspace(ctx: Context, agent: Agent, signal: AbortSignal, readOnly = false): Promise<string> {
   signal.throwIfAborted()
   requireLocal(ctx, agent)
   // ensure 可以恢复已消失的工作目录；写入权限必须针对恢复后的目录判断。
   const directory = await ctx.workingDirectory.ensure(agent, signal)
   signal.throwIfAborted()
-  if (permissions(ctx, agent).workspaceRoot !== directory) {
+  const policy = readOnly ? ctx.sandboxPolicy.resolve({ session: agent.session }) : permissions(ctx, agent)
+  if (policy.workspaceRoot !== directory) {
     throw new Failure('permission_denied', '工作区已切换，请在当前工作区重试。')
   }
   const root = await physical(directory)

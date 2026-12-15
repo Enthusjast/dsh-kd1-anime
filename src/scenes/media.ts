@@ -1,0 +1,101 @@
+import { readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { PNG } from 'pngjs'
+import { Failure } from '../contracts.js'
+import { bounded, digest, hasCode } from '../results/media.js'
+import { invalidMedia, validateReport, type Report, type SceneRequest } from './protocol.js'
+import type { Artifact } from './store.js'
+
+export type Run = (request: SceneRequest, input: Buffer) => Promise<string>
+
+export async function reportFrom(out: string) {
+  try {
+    const report = await bounded(join(out, 'report.json'), 65536)
+    return validateReport(JSON.parse(report.toString('utf8')))
+  } catch (error) {
+    if (error instanceof SyntaxError || hasCode(error, 'ENOENT', 'invalid_file')) invalidMedia()
+    throw error
+  }
+}
+
+async function save(dir: string, file: string, kind: Artifact['kind'], data: Buffer, width: number, height: number) {
+  await writeFile(join(dir, file), data, { flag: 'wx', mode: 0o600 })
+  return { file, kind, bytes: data.length, sha256: digest(data), width, height }
+}
+
+async function png(dir: string, file: string, kind: Artifact['kind'], bytes: Buffer, expected?: Report) {
+  if (bytes.length < 33 || bytes.toString('hex', 0, 8) !== '89504e470d0a1a0a' || bytes.toString('ascii', 12, 16) !== 'IHDR') invalidMedia()
+  const width = bytes.readUInt32BE(16)
+  const height = bytes.readUInt32BE(20)
+  if (!width || !height || width > 4096 || height > 4096 || width * height > 8_388_608 ||
+      (expected && (expected.width !== width || expected.height !== height))) invalidMedia()
+  try { PNG.sync.read(bytes, { checkCRC: true }) } catch { invalidMedia() }
+  return save(dir, file, kind, bytes, width, height)
+}
+
+const correctable = ['layout_overlap', 'small_text', 'layout_issue', 'out_of_frame']
+
+// The scene's report is only advisory. Decode untrusted bytes in a new sandbox that cannot import the scene.
+export async function collectMedia(run: Run, dir: string, request: SceneRequest, input: Buffer) {
+  const out = await run(request, input)
+  const report = await reportFrom(out)
+  const artifacts: Artifact[] = []
+  if (report.diagnostics.some(d => d.code === 'invalid_media')) invalidMedia()
+  if (report.diagnostics.some(d => d.code === 'dependency_missing')) {
+    throw new Failure('dependency_missing', '隔离环境缺少依赖，请使用已安装的模块并核对 Python 环境。')
+  }
+  if (report.diagnostics.some(d => !correctable.includes(d.code))) return { report, artifacts }
+  const output = async (file: string) => {
+    try { return await bounded(join(out, file), file === 'video.mp4' ? 32 * 1024 ** 2 : 16 * 1024 ** 2) }
+    catch (error) {
+      if (hasCode(error, 'ENOENT', 'invalid_file')) invalidMedia()
+      throw error
+    }
+  }
+  if (report.fps !== 30) invalidMedia()
+  if (request.action === 'inspect' || request.action === 'render') {
+    const samples = report.sampledAt
+    if (!samples?.length || report.layout === 'unchecked' ||
+        (report.layout !== 'skipped_3d' && (report.checkedAt.length !== samples.length || report.checkedAt.some((t, i) => t !== samples[i]))) ||
+        (report.partial && (!request.times || request.times.includes('end'))) || (!report.partial && !report.duration)) invalidMedia()
+    for (const at of request.times ?? []) {
+      const time = at === 'end' ? report.duration! - 1 / 30 : at
+      if (!samples.some(t => t <= time + 1e-9 && time - t < 1 / 30)) invalidMedia()
+    }
+  } else {
+    if (report.actualTime === undefined || !report.duration || report.actualTime >= report.duration) invalidMedia()
+    const at = request.at === 'end' ? report.duration - 1 / 30 : request.at!
+    if (report.actualTime > at + 1e-9 || at - report.actualTime >= 1 / 30) invalidMedia()
+  }
+  const final = request.preset === 'final'
+  const size = { width: final ? 1920 : 1280, height: final ? 1080 : 720 }
+  if (request.action === 'render') {
+    const bytes = await output('video.mp4')
+    const checked = await run({ action: 'verify', preset: request.preset }, bytes)
+    const facts = await reportFrom(checked)
+    if (facts.diagnostics.length || facts.fps !== 30 || !facts.duration || facts.duration !== report.duration ||
+        facts.width !== size.width || facts.height !== size.height) invalidMedia()
+    Object.assign(report, size, { duration: facts.duration, fps: facts.fps })
+    artifacts.push(await save(dir, 'video.mp4', 'video', bytes, size.width, size.height))
+    artifacts.push(await png(dir, 'poster.png', 'poster', await bounded(join(checked, 'poster.png'), 16 * 1024 ** 2), facts))
+  } else if (request.action === 'decode') {
+    if (report.width !== size.width || report.height !== size.height) invalidMedia()
+    artifacts.push(await png(dir, 'frame.png', 'frame', await output('frame.png'), report))
+  } else {
+    const inspect = request.action === 'inspect'
+    const pages = inspect ? Math.ceil((report.sampledAt?.length ?? 0) / 6) : 1
+    if (pages < 1 || pages > 6) invalidMedia()
+    const names = await readdir(out)
+    if (inspect && names.filter(name => name.endsWith('.png')).length !== pages) invalidMedia()
+    for (let page = 1; page <= pages; page++) {
+      const file = inspect ? (page === 1 ? 'sheet.png' : `sheet-${page}.png`) : 'frame.png'
+      const checked = await run({ action: 'png' }, await output(file))
+      const facts = await reportFrom(checked)
+      if (facts.diagnostics.length || (!inspect && (facts.width !== size.width || facts.height !== size.height))) invalidMedia()
+      const data = await bounded(join(checked, 'frame.png'), 16 * 1024 ** 2)
+      artifacts.push(await png(dir, file, inspect ? 'storyboard' : 'frame', data, facts))
+      if (!inspect) Object.assign(report, size)
+    }
+  }
+  return { report, artifacts }
+}

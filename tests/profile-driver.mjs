@@ -34,7 +34,7 @@ async function exercise(ctx) {
         assert.match(text, /gxVersion: 0\.1\.1/)
         assert.match(text, /license: MIT/)
       }
-      for (const page of ['team', 'roles', 'authoring', 'design', 'review', 'troubleshooting']) {
+      for (const page of ['team', 'roles', 'authoring', 'design', 'review', 'troubleshooting', 'pedagogy']) {
         const text = await readFile(join(resources, 'references', page + '.md'), 'utf8')
         assert.ok(text.length > 100)
         assert.doesNotMatch(text, /kd1_(visualize|compare|probe)|scene\.elements/)
@@ -89,6 +89,13 @@ async function exercise(ctx) {
       assert.equal(decoded.provenance, 'decoded_video')
       return
     }
+    const pendulum = `${prefix}/pendulum_compare.py`
+    await writeFile(pendulum, await readFile(join(resources, 'scenes/pendulum_compare.py')), { flag: 'wx' })
+    const trial = await call({ action: 'inspect', source: pendulum, sceneClass: 'PendulumCompare', parameters: { length_m: 9 }, strategy: 'standard' })
+    assert.equal(trial.parameters.length_m, 9)
+    assert.equal(trial.temporalCoverage.strategy, 'standard')
+    const numeric = await call({ action: 'measure', experimentId: trial.experimentId, revision: trial.revision, instanceId: trial.instanceId, at: 1 })
+    assert.ok(Math.abs(numeric.measurement.values.period_2.value / numeric.measurement.values.period_1.value - 3) < 1e-9)
     const checked = await call(inspect)
     assert.equal(checked.status, 'ok')
     assert.equal(checked.artifacts[0].kind, 'storyboard')

@@ -4,7 +4,7 @@ import { digest, directory, hasCode } from '../results/media.js'
 import { declarations } from './parameters.js'
 import { rejectLegacy, type Query } from './protocol.js'
 import { selected } from './selection.js'
-import { batches, files, fullInspection, mediaBytes, numbers, readiness, snapshot, type Batch } from './store.js'
+import { batches, files, fullInspection, mediaBytes, numbers, readiness, snapshot, sourceBytes, type Batch } from './store.js'
 
 function pageKey(cwd: string, args: Query) {
   return digest(JSON.stringify([cwd, args.experimentId, args.revision, args.operation, args.instanceId]))
@@ -74,12 +74,23 @@ export async function describe(cwd: string, args: Query, signal?: AbortSignal) {
     results.push({ id: batch.id, createdAt: batch.createdAt, action: batch.action, options: batch.options,
       ...report, temporalCoverage: report.temporalCoverage ?? 'unknown', partial: report.partial === true,
       ...(batch.action === 'measure' && { provenance: 'scene_calculation' }),
-      readiness: { ...facts, selected: !!selection }, media: lightweight ? 'unverified' : unavailable ? 'unavailable' : 'verified', artifacts })
+      readiness: selection ? { state: 'selected', missing: [], selected: true } : unavailable || lightweight ?
+        { state: 'missing', missing: [...facts.missing, 'media_verification'] } : facts,
+      media: lightweight ? 'unverified' : unavailable ? 'unavailable' : 'verified', artifacts })
+  }
+  signal?.throwIfAborted()
+  let editingSource
+  try {
+    const sha256 = digest(await sourceBytes(join(cwd, snap.meta.source)))
+    editingSource = { sha256, matchesSnapshot: sha256 === snap.meta.sha256 }
+  } catch (error) {
+    if (!hasCode(error, 'ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'unsafe_path', 'invalid_file', 'invalid_arguments')) throw error
+    editingSource = { unavailable: true }
   }
   signal?.throwIfAborted()
   const more = offset + page.length < matches.length
   return { action: args.action, experimentId, revision: snap.number, revisions: revisions.slice(0, 100), total: revisions.length,
-    editingRevision: revisions[0], lookup: selection ? 'selected' : target ? 'exact' : args.revision ? 'revision' :
+    latestRevision: revisions[0], editingSource, lookup: selection ? 'selected' : target ? 'exact' : args.revision ? 'revision' :
       history.some(b => fullInspection(b) && !b.report.diagnostics.length) ? 'latest_complete' : 'latest_attempt',
     ...snap.meta, snapshotPath: relative(cwd, join(snap.dir, 'scene.py')), results, totalResults: matches.length,
     ...(history.some(b => b.options.instanceId) && { controls: declarations(snap.code) }),

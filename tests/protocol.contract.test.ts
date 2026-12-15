@@ -84,7 +84,7 @@ it('does not attribute motion checks to old or partial evidence, numerical reads
   expect(validateReport({ ...sheet, temporalCoverage: coverage }, request).temporalCoverage?.checkedFrames).toBe(30)
   expect(() => validateReport(sheet, request)).toThrow()
   expect(() => validateReport({ ...report, temporalCoverage: coverage }, { action: 'measure', at: 1, duration: 2 })).toThrow()
-  for (const extra of [{ strategy: 'fast' }, { checkedFrames: 31 }, { budgetExhausted: true }, { reasons: ['partial'] },
+  for (const extra of [{ strategy: 'fast' }, { checkedFrames: 31 }, { checkedFrames: 5 }, { maxGap: 0.45 }, { budgetExhausted: true }, { reasons: ['partial'] },
     { reasons: ['skipped_3d'] }, { intervals: [{ first: 2, last: 1 }] }]) {
     expect(() => validateReport({ ...sheet, temporalCoverage: { ...coverage, ...extra } }, request)).toThrow()
   }

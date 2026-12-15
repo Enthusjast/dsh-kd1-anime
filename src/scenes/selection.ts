@@ -24,14 +24,15 @@ async function evidenceFor(snap: Snapshot, history: Batch[], ref: Selection, ima
   }
   const inspection = pick(ref.inspectionId)
   const result = pick(ref.batchId)
-  if (!fullInspection(inspection) || !inspection.report.temporalCoverage || inspection.report.temporalCoverage.budgetExhausted ||
+  if (!fullInspection(inspection) || !inspection.report.temporalCoverage ||
       !['frame', 'render'].includes(result.action) || !result.artifacts.length || result.report.duration !== inspection.report.duration) {
     invalid('需要完整检查及同一时间轴的有效帧或视频；局部预览不能选作教学版本。')
   }
   const review = ref.reviewFrameId ? pick(ref.reviewFrameId) : result
   if (result.action === 'render') {
     const video = result.artifacts.find(a => a.kind === 'video')
-    if (!video || review.options.video !== video.sha256 || review.options.preset !== result.options.preset) {
+    if (!video || review.options.video !== video.sha256 || review.options.preset !== result.options.preset ||
+        (review.options.videoBatchId && review.options.videoBatchId !== result.id)) {
       invalid('请从该视频按摘要解码并实际复核关键帧。')
     }
   } else if (ref.reviewFrameId) invalid('静帧须直接复核该批次。')
@@ -40,7 +41,8 @@ async function evidenceFor(snap: Snapshot, history: Batch[], ref: Selection, ima
       review.report.duration !== inspection.report.duration) invalid('复核帧、实际时间或摘要不符。')
   const linked = new Set([inspection, result, review])
   if (review.options.video) {
-    const movie = history.find(b => b.action === 'render' && b.options.instanceId === ref.instanceId &&
+    const movie = history.find(b => b.action === 'render' && (!review.options.videoBatchId || b.id === review.options.videoBatchId) &&
+      b.options.instanceId === ref.instanceId &&
       b.options.preset === review.options.preset && b.artifacts.some(a => a.kind === 'video' && a.sha256 === review.options.video))
     if (!movie) invalid('解码来源视频已丢失。')
     linked.add(movie)
@@ -53,6 +55,12 @@ async function evidenceFor(snap: Snapshot, history: Batch[], ref: Selection, ima
   }
   let bytes: Buffer | undefined
   for (const item of linked) {
+    const coverage = item.report.temporalCoverage
+    if (coverage && (coverage.budgetExhausted || coverage.reasons.includes('truncated') ||
+        (!coverage.checkedFrames && item.report.layout !== 'skipped_3d') ||
+        coverage.intervals.some(i => i.kind === 'disappeared' || i.focus !== 'other' && i.kind === 'covered'))) {
+      invalid('运动证据不足或重要内容不可见，请补查或改稿。')
+    }
     if (item.report.diagnostics.length && (item.report.layout !== 'issues' || !ref.warningReason ||
         item.report.diagnostics.some(d => d.code !== 'layout_overlap' && d.code !== 'layout_issue'))) {
       invalid('请先修正诊断，只有不影响教学的过渡重叠可以附理由保留。')
@@ -108,7 +116,7 @@ async function publish(folder: string, name: string, check: Check, stage: (path:
 }
 
 function publicText(text: string) {
-  if (/[\u0000-\u0008\u000b-\u001f]|(?:[a-z]:[\\/]|\\\\|(?:^|[\s(])\/(?:[^\s/]+\/)+)|(?:https?|file|data):|(?:token|password|api[_-]?key|secret)\s*[:=]|\b(?:sk-|ghp_)[\w-]{12,}|-----BEGIN |\btask-\d+|Traceback \(/iu.test(text)) {
+  if (/[\u0000-\u0008\u000b-\u001f]|(?:[a-z]:[\\/]|\\\\|(?:^|[^\w])\/(?:[^\s/]+\/)+)|(?:https?|file|data):|(?:token|password|api[_-]?key|secret)\s*[:=]|\b(?:sk-|ghp_)[\w-]{12,}|-----BEGIN |\btask-\d+|Traceback \(/iu.test(text)) {
     invalid('笔记只接受公开教学内容，不得包含路径、链接、密钥或任务日志。')
   }
   return text.replace(/[&<>\[\]]/g, c => `&#${c.charCodeAt(0)};`)

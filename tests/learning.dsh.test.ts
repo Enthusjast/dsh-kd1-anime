@@ -123,21 +123,37 @@ native('keeps the 3D handoff and its selected batch intact when only the 2D auth
   expect(b.layout.status).toBe('skipped_3d')
   const delivery = { action: 'frame', experimentId: b.experimentId, revision: 1, at: 2 }
   const selected = await invoke('scene', delivery)
+  expect(selected.readiness.state).toBe('missing')
+  const choose = { action: 'select', step: 'side', expectedVersion: 0, experimentId: b.experimentId, revision: 1,
+    inspectionId: b.batchId, batchId: selected.batchId, reviewedAt: 2, reviewedSha256: selected.artifacts[0].sha256,
+    question: '纸张变形了吗？', explanation: '只旋转镜头。', reasoning: '顶点固定，边长一，面积为一。',
+    observation: '侧视投影为线段。', limitations: '只复核 2 秒侧视，三维未自动检查。' }
+  await expect(invoke('scene', { ...choose, inspectionId: a.batchId })).rejects.toThrow(/批次/)
+  const called = await invoke('scene', { action: 'describe', experimentId: b.experimentId, batchId: b.batchId })
+  expect(called.results[0].readiness.missing).toContain('3d_view_check')
+  expect(await invoke('scene', choose)).toMatchObject({ version: 1, batchId: selected.batchId })
+  const saved = { action: 'describe', experimentId: b.experimentId, step: 'side' }
+  const firstSelection = await invoke('scene', saved)
   const original = await readFile(join(dir, 'projection.py'))
   const before = await invoke('scene', { action: 'describe', experimentId: b.experimentId })
   const file = join(dir, 'flatten.py')
   const text = await readFile(file, 'utf8')
-  await writeFile(file, text.replace('d = 0.0', 'd = 0.5'))
+  await writeFile(file, text.replace('default=0.0', 'default=0.5'))
   await expect(invoke('scene', { ...flat, experimentId: b.experimentId, baseRevision: 1 })).rejects.toThrow(/匹配/)
+  const half = await invoke('scene', { ...flat, parameters: { d: 0.5 } })
+  expect(half).toMatchObject({ revision: 2, parameters: { d: 0.5 } })
   const revised = await invoke('scene', { ...flat, experimentId: a.experimentId, baseRevision: 1 })
   expect(revised).toMatchObject({ revision: 2, baseRevision: 1, experimentId: a.experimentId })
   expect(revised.batchId).not.toBe(a.batchId)
+  const reading = await invoke('scene', { action: 'measure', experimentId: a.experimentId, revision: 2, instanceId: half.instanceId, at: 3 })
+  expect(reading.measurement.values).toMatchObject({ determinant: { value: 0.5 }, area_ratio: { value: 0.5 } })
   const oldReview = await invoke('scene', { action: 'describe', experimentId: a.experimentId, revision: 1 })
   expect(oldReview.results.map((item: {id: string}) => item.id)).toEqual([a.batchId])
   const duplicate = await invoke('scene', delivery)
   expect(duplicate).toMatchObject({ cached: true, revision: 1, batchId: selected.batchId, artifacts: selected.artifacts })
   expect(await invoke('scene', { action: 'describe', experimentId: b.experimentId })).toEqual(before)
-  expect(await readdir(join(root, b.experimentId))).toEqual(['1'])
+  expect(await invoke('scene', saved)).toEqual(firstSelection)
+  expect((await readdir(join(root, b.experimentId))).sort()).toEqual(['1', 'selections'])
   expect(await readFile(join(dir, 'projection.py'))).toEqual(original)
 })
 
@@ -167,6 +183,11 @@ native('inspects, corrects and branches the same lesson without overwriting old 
   await writeFile(file, next)
   const frame = { action: 'frame', experimentId, revision: 2, at: 3 }
   const clean = await invoke('scene', frame)
+  const local = await invoke('scene', { ...frame, inspectionId: partial.batchId })
+  expect(local.readiness.state).toBe('preview')
+  await expect(invoke('scene', { action: 'select', experimentId, revision: 2, step: 'square', expectedVersion: 0,
+    batchId: local.batchId, inspectionId: partial.batchId, reviewedSha256: local.artifacts[0].sha256, reviewedAt: 3,
+    question: '怎样补齐？', explanation: '补一个角。', reasoning: '长宽相等。', observation: '方形。', limitations: '一帧。' })).rejects.toThrow(/局部预览/)
   expect(clean).toMatchObject({ provenance: 'source_snapshot', actualTime: 3, width: 1280, height: 720, sha256: corrected.sha256 })
   const edited = await invoke('scene', { ...inspect, baseRevision: 2, times: [3, 'end'] })
   expect(edited).toMatchObject({ baseRevision: 2, revision: 3, status: 'ok' })
@@ -181,8 +202,9 @@ native('inspects, corrects and branches the same lesson without overwriting old 
   await ctx.plugin(plugin, { python: '/nonexistent/python' })
   expect(await invoke('scene', { action: 'describe', experimentId })).toMatchObject({ revision: 3 })
   const saved = await invoke('scene', { action: 'describe', experimentId, revision: 2 })
-  expect(saved).toMatchObject({ revision: 2, revisions: [4, 3, 2, 1], sha256: corrected.sha256 })
-  expect(saved.results).toHaveLength(3)
+  expect(saved).toMatchObject({ revision: 2, revisions: [4, 3, 2, 1], sha256: corrected.sha256,
+    latestRevision: 4, editingSource: { matchesSnapshot: false, sha256: syntax.sha256 } })
+  expect(saved.results.map((b: {id: string}) => b.id)).toEqual(expect.arrayContaining([local.batchId, clean.batchId, partial.batchId, corrected.batchId]))
   expect(await readFile(join(dir, saved.snapshotPath), 'utf8')).toBe(original)
   await expect(invoke('scene', frame)).rejects.toThrow(/execution_denied|未获授权/)
 }, 120000)
@@ -209,7 +231,15 @@ class Travel(m.Scene):
   expect(movie.artifacts.map((a: {kind: string}) => a.kind)).toEqual(['video', 'poster'])
   const frame = { action: 'frame', experimentId, revision: 1, at: .119 }
   const decoded = await invoke('scene', frame)
-  expect(decoded).toMatchObject({ provenance: 'decoded_video', actualTime: .1, video: movie.artifacts[0].sha256 })
+  expect(decoded).toMatchObject({ provenance: 'decoded_video', actualTime: .1, video: movie.artifacts[0].sha256, videoBatchId: movie.batchId })
+  const pinned = { ...frame, videoSha256: movie.artifacts[0].sha256 }
+  expect((await invoke('scene', pinned)).batchId).toBe(decoded.batchId)
+  await expect(invoke('scene', { ...pinned, videoSha256: digest('reencoded') })).rejects.toThrow(/摘要/)
+  await expect(invoke('scene', { ...pinned, preset: 'final' })).rejects.toThrow(/清晰度/)
+  const select = { action: 'select', experimentId, revision: 1, step: 'movement', expectedVersion: 0,
+    batchId: movie.batchId, inspectionId: movie.inspectionId, reviewFrameId: decoded.batchId, reviewedSha256: decoded.artifacts[0].sha256,
+    reviewedAt: .1, question: '在哪里？', explanation: '仍在左边。', reasoning: '尚未经过中点。', observation: '点在左侧。', limitations: '一帧。' }
+  expect(await invoke('scene', select)).toMatchObject({ version: 1 })
   expect(await invoke('scene', { ...frame, at: 1 })).toMatchObject({ status: 'needs_revision', diagnostics: [{ code: 'time_out_of_range' }] })
   await writeFile(join(dir, source), code.replace('4*m.RIGHT', '3*m.RIGHT').replace('run_time=.3', 'run_time=8'))
   const revised = await invoke('scene', { ...inspect, times: [0] })
@@ -224,11 +254,67 @@ class Travel(m.Scene):
   await started
   expect(ctx.jobs.kill(active.jobId, agent.id)).toBe('requested')
   expect((await ctx.jobs.wait(active.jobId, 10000, agent.id)).status).toBe('killed')
+  const recover = { action: 'describe', step: select.step, experimentId }
+  expect((await invoke('scene', recover)).selection).toMatchObject({ version: 1, batchId: movie.batchId })
   expect(await readdir(attempts)).toEqual([])
   expect(await invoke('scene', { ...frame, revision: 2, at: 0 })).toMatchObject({ provenance: 'source_snapshot' })
   expect(await invoke('scene', frame)).toMatchObject({ cached: true, batchId: decoded.batchId })
   await writeFile(join(dir, movie.artifacts[0].path), 'truncated')
   await expect(invoke('scene', frame)).rejects.toThrow(/摘要/)
+  await expect(invoke('scene', recover)).rejects.toThrow(/摘要/)
+}, 120000)
+
+native('repeats the pendulum experiment without editing source or mixing clocks, movies or reads', async () => {
+  const { dir, invoke, fiber, ctx, agent } = await setup(true)
+  const source = 'pendulum_compare.py'
+  const code = await readFile('skills/dsh-kd1-anime/scenes/' + source)
+  await writeFile(join(dir, source), code)
+  const inspect = { action: 'inspect', source, sceneClass: 'PendulumCompare', times: [1, 'end'] }
+  const experiments = []
+  for (const length_m of [1, 4, 9]) {
+    const checked = await invoke('scene', { ...inspect, parameters: { length_m } })
+    expect(checked).toMatchObject({ revision: 1, parameters: { length_m, gravity: 9.81 }, temporalCoverage: { strategy: 'fast' } })
+    const { experimentId, revision, instanceId } = checked
+    const target = { experimentId, revision, instanceId }
+    const read = await invoke('scene', { ...target, action: 'measure', at: 1 })
+    const { period_2, angle_2 } = read.measurement.values
+    expect(period_2.value).toBeCloseTo(2 * Math.PI * Math.sqrt(length_m / 9.81), 9)
+    expect(angle_2.value).toBeCloseTo(Math.PI / 15 * Math.cos(Math.sqrt(9.81 / length_m)), 9)
+    const image = await invoke('scene', { ...target, action: 'frame', at: 1 })
+    expect(image).toMatchObject({ revision: 1, actualTime: 1, instanceId, inspectionId: checked.batchId })
+    expect(image.visualReview).toContain('未进行视觉复核')
+    experiments.push({ ...target, image, checked, read })
+  }
+  expect(new Set(experiments.map(e => e.image.artifacts[0].sha256)).size).toBe(3)
+  const [one, four, nine] = experiments
+  const { experimentId, revision } = four!
+  const frame = { action: 'frame', at: 1, experimentId, revision }
+  await expect(invoke('scene', frame)).rejects.toThrow(/instanceId/)
+  const again = await invoke('scene', { ...inspect, parameters: { gravity: 9.81, length_m: 4 } })
+  expect(again).toMatchObject({ cached: true, batchId: four!.checked.batchId })
+  const altered = await invoke('scene', { ...inspect, baseRevision: 1, baseInstanceId: nine!.instanceId, parameters: { gravity: 3.71 } })
+  expect(altered).toMatchObject({ parameters: { gravity: 3.71, length_m: 9 }, changed: ['gravity'], fixed: ['length_m'] })
+  const thorough = await invoke('scene', { ...inspect, strategy: 'thorough' })
+  expect(thorough).toMatchObject({ revision, cached: false, temporalCoverage: { strategy: 'thorough' } })
+  const movie = await invoke('scene', { action: 'render', experimentId, revision, instanceId: nine!.instanceId })
+  await expect(invoke('scene', { ...frame, instanceId: four!.instanceId, videoSha256: movie.artifacts[0].sha256 })).rejects.toThrow(/摘要/)
+  const restored = await invoke('scene', { ...frame, instanceId: one!.instanceId })
+  expect(restored).toMatchObject({ cached: true, batchId: one!.image.batchId, provenance: 'source_snapshot' })
+  expect(await readFile(join(dir, source))).toEqual(code)
+  const selection = { action: 'select', experimentId, revision, instanceId: one!.instanceId, batchId: restored.batchId,
+    inspectionId: one!.checked.batchId, step: 'pendulum', expectedVersion: 0, reviewedAt: 1,
+    reviewedSha256: restored.artifacts[0].sha256, question: '摆长相同呢？', reasoning: '小角近似周期正比于摆长的平方根。',
+    explanation: '等长时周期相等。', observation: '两摆相位相同。', limitations: '仅一秒。' }
+  await expect(invoke('scene', { ...selection, measureId: four!.read.batchId })).rejects.toThrow(/批次/)
+  await fiber.dispose()
+  await ctx.plugin(plugin, { python: '/nonexistent/python' })
+  expect(await invoke('scene', { ...selection, measureId: one!.read.batchId })).toMatchObject({ version: 1 })
+  const note = { action: 'notes', experimentId, step: selection.step, expectedVersion: 1 }
+  expect((await invoke('scene', note)).path).toMatch(/notes\.md$/)
+  setSandboxMode(agent.session, 'read-only')
+  await expect(invoke('scene', note)).rejects.toThrow(/只读/)
+  await expect(invoke('scene', { ...selection, expectedVersion: 1 })).rejects.toThrow(/只读/)
+  expect((await invoke('scene', { action: 'describe', experimentId, step: 'pendulum' })).selection.version).toBe(1)
 }, 120000)
 
 native('does not import linked files or report layout success in three dimensions', async () => {

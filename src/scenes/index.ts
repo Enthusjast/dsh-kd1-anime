@@ -144,13 +144,15 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
   if (args.action === 'frame') {
     options.at = args.at
     request.at = args.at
-    const movie = history.find(item => item.action === 'render' && (args.preset === undefined || args.preset === item.options.preset) &&
+    const movie = history.find(item => item.action === 'render' && (!args.inspectionId || item.options.inspectionId === args.inspectionId) &&
+      (args.preset === undefined || args.preset === item.options.preset) &&
       item.artifacts.some(a => a.kind === 'video' && (!args.videoSha256 || a.sha256 === args.videoSha256)))
     if (args.videoSha256 && !movie) invalid('找不到匹配此修订、参数和清晰度的视频摘要。')
     if (movie && current) {
       const video = movie.artifacts.find(a => a.kind === 'video')!
       input = await mediaBytes(current, movie, video)
       options.video = video.sha256
+      options.videoBatchId = movie.id
       options.preset = movie.options.preset
       request = { action: 'decode', preset: options.preset, at: args.at }
     }
@@ -206,7 +208,8 @@ export async function scene(ctx: Context, agent: Agent, settings: PluginConfig, 
       return history
     }
     if (args.action === 'select' || args.action === 'notes') {
-      if (agent.session.header.delegationDepth) throw new Failure('permission_denied', '仅主讲可以选择版本和导出笔记。')
+      const header = agent.session.header
+      if (header.delegationDepth || header.origin === 'subagent') throw new Failure('permission_denied', '仅主讲可以选择版本和导出笔记。')
       const cwd = await workspace(ctx, agent, signal)
       return await saveLesson(cwd, args, async () => {
         if (await workspace(ctx, agent, signal) !== cwd) throw new Failure('permission_denied', '工作区已切换。')

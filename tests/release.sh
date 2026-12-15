@@ -7,7 +7,7 @@ trap 'rm -rf -- "$work"' EXIT
 pnpm pack --pack-destination "$work"
 tar -tzf "$work"/*.tgz > "$work/contents"
 skill=skills/dsh-kd1-anime
-guides=("$skill"/references/{authoring,design,review,troubleshooting,roles,team}.md "$skill"/scenes/index.md
+guides=("$skill"/references/{authoring,design,review,troubleshooting,roles,team,pedagogy}.md "$skill"/scenes/index.md
         "$skill"/references/manimgx/{index,layout,math,motion,plots,rendering}.md)
 export KD1_FULL_PACKAGE=0
 for guide in "${guides[@]}"; do
@@ -21,7 +21,7 @@ if [[ $KD1_FULL_PACKAGE == 0 ]]; then
   echo '仅验证代码包：缺少可选教学指南，不生成发布候选产物。'
   guides=()
 fi
-for asset in protocol/scenes/v1.json python/src/dsh_kd1_anime/{native,diagnostics,isolation,doctor}.py \
+for asset in protocol/scenes/v1.json python/src/dsh_kd1_anime/{native,diagnostics,isolation,doctor,temporal,teaching/__init__,teaching/layout}.py \
   dist/{index,tools/scene,runtime/identity}.js "dist/$skill/SKILL.md" "${guides[@]/#/dist/}" \
   "dist/$skill"/scenes/{complete_square,secant_limit,pendulum_compare,linear_map,section_3d,delay,measurement,narrative,flatten,projection}.py; do
   grep -Fxq "package/$asset" "$work/contents" || { echo "缺少插件资源 $asset" >&2; exit 1; }
@@ -35,7 +35,7 @@ python/.venv/bin/python -I - "$work"/*.whl <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as wheel:
     modules = {name for name in wheel.namelist() if name.startswith('dsh_kd1_anime/')}
-    assert modules == {f'dsh_kd1_anime/{n}.py' for n in ('__init__', 'native', 'diagnostics', 'doctor', 'isolation')}, modules
+    assert modules == {f'dsh_kd1_anime/{n}.py' for n in ('__init__', 'native', 'diagnostics', 'doctor', 'isolation', 'temporal', 'teaching/__init__', 'teaching/layout')}, modules
     metadata = next(name for name in wheel.namelist() if name.endswith('.dist-info/METADATA'))
     assert b'fastjsonschema' not in wheel.read(metadata)
 PY
@@ -70,7 +70,7 @@ dsh plugin --profile kd1-smoke add "$work"/*.tgz
 bundle="$profile/node_modules/dsh-kd1-anime"
 version=$(node -p "require('$bundle/package.json').version")
 managed="$HOME/.local/share/dsh-kd1-anime"
-marker="$managed/$version-native/.kd1-ready"
+marker="$managed/$version-teaching/.kd1-ready"
 printf '%s\n' '- insert:' '    - id: kd1-smoke-driver' '      name: ./profile-driver.mjs' > "$work/check.yml"
 run() {
   KD1_STAGE=$1 timeout 870s dsh --profile kd1-smoke --patch "$work/check.yml" --no-open --port 0 2>&1 | sed -E 's/\?token=[^ ]+/?token=REDACTED/g' | tee "$work/run.log"

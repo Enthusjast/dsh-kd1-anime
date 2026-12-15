@@ -73,7 +73,8 @@ export function instance(controls: Control[], overrides: Values = {}, base?: Val
     const prior = base && Object.hasOwn(base, c.name) ? base[c.name]! : c.default
     const value = Object.hasOwn(overrides, c.name) ? overrides[c.name]! : prior
     if (!onGrid(c, value)) invalid(`${c.name} 必须在 ${c.minimum} 至 ${c.maximum} 之间，步长 ${c.step} ${c.unit}。`)
-    ;(value === prior ? fixed : changed).push(c.name)
+    if (value === prior) fixed.push(c.name)
+    else changed.push(c.name)
     return [c.name, value]
   })) as Values
   return { instanceId: digest(JSON.stringify([controls, parameters])), parameters, changed, fixed, controls }

@@ -15,7 +15,7 @@ export type Artifact = {
 export type Batch = {
   id: string; createdAt: number; key: string; action: 'inspect' | 'render' | 'frame' | 'measure'; snapshot: string; report: Report
   options: { times?: (number | 'end')[]; at?: number | 'end'; quantities?: string[]; preset?: 'draft' | 'final'; video?: string
-    strategy?: Strategy; instanceId?: string; parameters?: Values; inspectionId?: string }
+    strategy?: Strategy; instanceId?: string; parameters?: Values; inspectionId?: string; videoBatchId?: string }
   artifacts: Artifact[]
 }
 export type Snapshot = { dir: string; number: number; meta: Source; code: Buffer; hash: string }
@@ -95,7 +95,8 @@ export async function batches(snap: Snapshot) {
         !Array.isArray(batch.artifacts) || batch.artifacts.length > 6 || !batch.options ||
         batch.artifacts.some(a => !a || !/^(?:sheet(?:-[2-6])?|poster|frame)\.png$|^video\.mp4$/.test(a.file) ||
           !/^[0-9a-f]{64}$/.test(a.sha256) || !['storyboard', 'video', 'poster', 'frame'].includes(a.kind))) corrupted()
-    const { video, parameters, instanceId, inspectionId, ...options } = batch.options
+    const { video, videoBatchId, parameters, instanceId, inspectionId, ...options } = batch.options
+    if (videoBatchId !== undefined && (!video || typeof videoBatchId !== 'string')) corrupted()
     if (Object.keys(options).some(key => !['times', 'at', 'quantities', 'preset', 'strategy'].includes(key))) corrupted()
     if (video !== undefined && (batch.action !== 'frame' || typeof video !== 'string' || !/^[a-f0-9]{64}$/.test(video))) corrupted()
     if (parameters !== undefined || instanceId !== undefined) {
@@ -115,11 +116,16 @@ export async function batches(snap: Snapshot) {
     } else validateReport(batch.report, { action: batch.action, ...options })
     result.push(batch)
   }
-  const inspections = new Map(result.filter(b => b.action === 'inspect').map(b => [b.id, b]))
+  const byId = new Map(result.map(b => [b.id, b]))
   for (const b of result) {
     if (b.options.inspectionId !== undefined) {
-      const basis = inspections.get(b.options.inspectionId)
-      if (!basis?.artifacts.length || basis.options.instanceId !== b.options.instanceId) corrupted()
+      const basis = byId.get(b.options.inspectionId)
+      if (basis?.action !== 'inspect' || !basis.artifacts.length || basis.options.instanceId !== b.options.instanceId) corrupted()
+    }
+    if (b.options.videoBatchId !== undefined) {
+      const movie = byId.get(b.options.videoBatchId)
+      if (movie?.action !== 'render' || movie.options.instanceId !== b.options.instanceId || movie.options.preset !== b.options.preset ||
+          !movie.artifacts.some(a => a.kind === 'video' && a.sha256 === b.options.video)) corrupted()
     }
   }
   return result.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id, 'en'))
@@ -193,12 +199,15 @@ export function readiness(batch: Batch, inspection?: Batch) {
   const basis = batch.action === 'inspect' ? batch : inspection
   const missing = ['independent_reasoning', 'teaching_review']
   if (batch.action !== 'measure') missing.push('visual_review')
-  if (!basis?.report.temporalCoverage) missing.push('temporal_coverage')
+  const coverage = basis?.report.temporalCoverage
+  if (!coverage) missing.push('temporal_coverage')
+  else if (coverage.budgetExhausted || coverage.reasons.includes('truncated')) missing.push('coverage_budget')
+  else if (!coverage.checkedFrames && basis?.report.layout !== 'skipped_3d') missing.push('frame_coverage')
   if (basis?.report.layout === 'skipped_3d') missing.push('3d_view_check')
   const incomplete = !basis || !fullInspection(basis)
   if (incomplete) missing.push('full_inspection')
   const state = batch.report.diagnostics.length || basis?.report.diagnostics.length ? 'needs_revision' :
-    basis?.report.partial ? 'preview' : incomplete || !basis?.report.temporalCoverage || basis.report.layout === 'skipped_3d' ||
-      basis.report.temporalCoverage.budgetExhausted ? 'missing' : 'complete'
-  return { state, missing, selected: false }
+    basis?.report.partial ? 'preview' : incomplete || !coverage?.checkedFrames || coverage.budgetExhausted ||
+      coverage.reasons.includes('truncated') ? 'missing' : 'complete'
+  return { state, missing }
 }

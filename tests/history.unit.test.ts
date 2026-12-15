@@ -70,7 +70,7 @@ it('pins exact batches and cursor order across equal timestamps, inserts and wor
   const exact = { ...query, revision: 1, batchId: select.batchId }
   expect((await describe(cwd, exact)).mediaBytesRead).toBeGreaterThan(0)
   await writeFile(join(dir, '1/results', select.batchId, 'frame.png'), 'damaged')
-  expect((await describe(cwd, exact)).results[0]!.media).toBe('unavailable')
+  expect((await describe(cwd, exact)).results[0]).toMatchObject({ media: 'unavailable', readiness: { state: 'missing' } })
   await expect(describe(cwd, { ...query, step: select.step })).rejects.toThrow(/摘要/)
   await expect(describe(cwd, query, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
 })

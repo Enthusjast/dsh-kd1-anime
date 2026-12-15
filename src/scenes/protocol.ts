@@ -109,15 +109,20 @@ export function validateReport(value: unknown, request?: SceneRequest): Report {
   const coverage = value.temporalCoverage
   if (coverage) {
     const skipped = value.layout === 'skipped_3d'
-    if (value.layout === 'unchecked' || coverage.strategy !== (request?.strategy ?? (request ? 'fast' : coverage.strategy)) ||
+    const frames = value.duration === undefined ? undefined : Math.round(value.duration * 30)
+    const gap = Math.round(coverage.maxGap * 30)
+    if (value.layout === 'unchecked' || request && coverage.strategy !== (request.strategy ?? 'fast') ||
         (request && request.action !== 'inspect' && request.action !== 'render') ||
         skipped !== coverage.reasons.includes('skipped_3d') || Boolean(value.partial) !== coverage.reasons.includes('partial') ||
         coverage.budgetExhausted !== coverage.reasons.includes('budget') ||
         (skipped ? coverage.checkedFrames || coverage.intervals.length : !coverage.checkedFrames && coverage.strategy !== 'fast') ||
         (coverage.intervals.length && value.layout !== 'issues') ||
-        coverage.checkedFrames > Math.round((value.duration ?? 20) * 30) ||
+        coverage.reasons.includes('sampled') !== (!skipped && gap > 0) || Math.abs(gap / 30 - coverage.maxGap) > 1e-9 ||
+        (frames !== undefined && (coverage.checkedFrames + gap > frames || frames - coverage.checkedFrames > gap * (coverage.checkedFrames + 1))) ||
         coverage.intervals.some(i => i.first > i.representative || i.representative > i.last ||
-          i.last > (value.duration ?? 20) || i.hits > coverage.checkedFrames)) invalidMedia()
+          i.last >= (value.duration ?? 20) || i.hits > coverage.checkedFrames ||
+          Math.abs((i.last - i.first) * 30 - i.hits + 1) > 1e-7 ||
+          i.severity !== (i.hits === 1 ? 'single' : i.hits < 15 ? 'transient' : 'persistent'))) invalidMedia()
   } else if (request?.strategy && value.layout !== 'unchecked') invalidMedia()
   if (request?.action === 'measure') {
     const { measurement, diagnostics } = value

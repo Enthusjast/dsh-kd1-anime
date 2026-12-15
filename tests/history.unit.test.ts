@@ -8,7 +8,7 @@ import { digest } from '../src/results/media.js'
 import { describe } from '../src/scenes/history.js'
 import { saveLesson } from '../src/scenes/selection.js'
 import { batchKey, commit, sceneId, type Batch, type Snapshot, type Source } from '../src/scenes/store.js'
-import { parseCall, type Selection } from '../src/scenes/protocol.js'
+import { parseCall, parseToolCall, type Selection } from '../src/scenes/protocol.js'
 
 async function lesson() {
   const cwd = await mkdtemp(join(tmpdir(), 'kd1-lesson-'))
@@ -73,6 +73,22 @@ it('pins exact batches and cursor order across equal timestamps, inserts and wor
   expect((await describe(cwd, exact)).results[0]).toMatchObject({ media: 'unavailable', readiness: { state: 'missing' } })
   await expect(describe(cwd, { ...query, step: select.step })).rejects.toThrow(/摘要/)
   await expect(describe(cwd, query, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+})
+
+it('accepts full review objects without admitting alternative media identities or invented judgments', async () => {
+  const { select } = await lesson()
+  const { experimentId, revision, batchId, inspectionId, reviewedAt, reviewedSha256, ...judgment } = select
+  const reviewTarget = { experimentId, revision, batchId, inspectionId, reviewedAt, reviewedSha256 }
+  const videoTarget = { ...reviewTarget, batchId: randomUUID(), reviewFrameId: batchId, instanceId: digest('4m') }
+  expect(parseToolCall({ ...judgment, reviewTarget })).toEqual(select)
+  expect(parseToolCall({ ...judgment, videoTarget })).toEqual({ ...judgment, ...videoTarget })
+  for (const patch of [{ reviewTarget }, { reviewedAt: 0 }, { instanceId: digest('9m') }, { batchId },
+    { videoTarget: reviewTarget }, { videoTarget: { ...videoTarget, observation: 'untrusted' } },
+    { videoTarget: { ...videoTarget, reviewedSha256: 'wrong' } }]) {
+    expect(() => parseToolCall({ ...judgment, videoTarget, ...patch })).toThrow()
+  }
+  expect(() => parseToolCall({ ...judgment, reviewTarget, reviewFrameId: batchId })).toThrow()
+  expect(() => parseToolCall({ action: 'select', videoTarget })).toThrow(/缺少/)
 })
 
 it('rejects stale, cancelled and mismatched handoffs; exports a new relative note without touching manual changes', async () => {

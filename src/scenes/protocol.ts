@@ -90,6 +90,28 @@ export function rejectLegacy(id: unknown) {
   }
 }
 
+// Tool shorthand only. Every stored or executed selection is the original flat
+// protocol, with all identifiers validated again before evidence is resolved.
+export function parseToolCall(input: unknown): SceneCall {
+  if (!input || typeof input !== 'object' || !('action' in input) || input.action !== 'select' ||
+      !('videoTarget' in input || 'reviewTarget' in input)) return parseCall(input)
+  const { videoTarget, reviewTarget, ...args } = input as Record<string, unknown>
+  if ('videoTarget' in input && 'reviewTarget' in input) invalid('一次只能选择一种复核目标。')
+  const movie = 'videoTarget' in input
+  const target = movie ? videoTarget : reviewTarget
+  if (!target || typeof target !== 'object' || Array.isArray(target)) invalid('请原样传入完整的复核目标对象。')
+  const required = ['experimentId', 'revision', 'batchId', 'inspectionId', 'reviewedSha256', 'reviewedAt']
+  if (movie) required.push('reviewFrameId')
+  if (required.some(k => !Object.hasOwn(target, k)) || Object.keys(target).some(k => k !== 'instanceId' && !required.includes(k)) ||
+      (!movie && 'reviewFrameId' in args) || ('instanceId' in args && !Object.hasOwn(target, 'instanceId'))) {
+    invalid('复核目标不完整或类型不符；静图用 reviewTarget，视频用 videoTarget。')
+  }
+  for (const [key, value] of Object.entries(target)) {
+    if (Object.hasOwn(args, key) && args[key] !== value) invalid(`复核目标与外层 ${key} 不一致。`)
+  }
+  return parseCall({ ...args, ...target })
+}
+
 export function parseCall(value: unknown): SceneCall {
   if (value && typeof value === 'object') {
     if ('experimentId' in value) rejectLegacy(value.experimentId)

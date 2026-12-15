@@ -7,7 +7,7 @@ import { Failure } from '../contracts.js'
 import { workspace } from '../runtime/index.js'
 import type { PythonSetup } from '../runtime/setup.js'
 import { scene } from '../scenes/index.js'
-import { parseCall } from '../scenes/protocol.js'
+import { parseToolCall } from '../scenes/protocol.js'
 import { deliver } from './attachments.js'
 import { reportFailure } from './errors.js'
 import { isolationPlatform } from '../runtime/capability.js'
@@ -17,6 +17,10 @@ import { eventRef, hashes, modelContent, publishResult } from '../media/events.j
 
 const moment = { oneOf: [{ type: 'number' }, { type: 'string', const: 'end' }] } as const
 const text = { type: 'string', required: true } as const
+const target = {
+  experimentId: text, revision: { type: 'integer', required: true }, inspectionId: text, instanceId: { type: 'string' },
+  batchId: text, reviewedAt: { type: 'number', required: true }, reviewedSha256: text,
+} as const
 const output = {
   oneOf: [{
     type: 'object', additionalProperties: true,
@@ -65,7 +69,11 @@ export function registerScene(ctx: Context, settings: PluginConfig, queue: Rende
       expectedVersion: { type: 'integer', description: 'select/notes：上次已选版本号，首次 select 用 0。' },
       measureId: { type: 'string', description: '读数参与结论时传同刻 measure 的 batchId。' }, reviewFrameId: { type: 'string', description: '选视频时提供从该视频解码的已看帧批次。' },
       reviewedSha256: { type: 'string' }, reviewedAt: { type: 'number', description: '所看 PNG 的 actualTime。' },
-      question: { type: 'string', description: 'select 必填。把视频的 videoTarget 或静图的 reviewTarget 字段平铺提交。' },
+      videoTarget: { type: 'object', additionalProperties: false, properties: { ...target, reviewFrameId: text },
+        description: 'select 成片：原样传已读帧的 videoTarget，不用在外层重复其字段。' },
+      reviewTarget: { type: 'object', additionalProperties: false, properties: target,
+        description: 'select 静图：原样传已读帧的 reviewTarget。与 videoTarget 二选一。' },
+      question: { type: 'string', description: 'select 必填。写明当前问题。' },
       explanation: { type: 'string', description: 'select 必填：面向学习者的解释。' },
       reasoning: { type: 'string', description: 'select 必填：独立依据、条件与容差。' },
       observation: { type: 'string', description: 'select 必填：实际读图所见。' },
@@ -88,7 +96,7 @@ export function registerScene(ctx: Context, settings: PluginConfig, queue: Rende
       signal.throwIfAborted()
       if (!agent) throw new ToolContextUnavailableError('学习场景需要本地会话。')
       try {
-        const args = parseCall(input)
+        const args = parseToolCall(input)
         const execute = args.action !== 'describe' && args.action !== 'select' && args.action !== 'notes'
         if (execute && disabled) throw new Failure('execution_denied', `${disabled}。请直接解释或交付未执行的源码，禁止用 shell 绕过。`)
         const run = async (control: AbortSignal) => {

@@ -125,6 +125,60 @@ def frame(kind, seconds):
         return np.asarray(image.convert("RGB")).astype(np.int16)
 
 
+@pytest.mark.usefixtures("studio")
+def test_addition_exposes_signed_heights_before_showing_the_sum():
+    lesson = runpy.run_path(str(SKILL / "scenes/pointwise_sum.py"))
+    kind = lesson["PointwiseSum"]
+    inspect(kind, [0, 2, 4, 6, "end"])
+    values = lesson["measure"](4)["values"]
+    assert values["sum_height"]["value"] == pytest.approx(2**-0.5 + .5)
+    assert values["x"]["value"] == pytest.approx(np.pi / 4)
+    opposing = lesson["measure"](6.75)["values"]
+    assert opposing["right_height"]["value"] == pytest.approx(-.5)
+    assert opposing["sum_height"]["value"] == pytest.approx(2**-0.5 - .5)
+    for t, x in [(5, -np.pi), (6, 0), (7, np.pi), (8, np.pi)]:
+        assert lesson["measure"](t)["values"]["x"]["value"] == pytest.approx(x)
+    assert not gold(frame(kind, 0)).any()
+    joined = frame(kind, 4)
+    y, x = np.where(gold(joined[:, :640]))
+    assert x.mean() == pytest.approx(433, abs=3)
+    assert y.mean() == pytest.approx(211, abs=3)
+    assert teal(joined[220:260, 429:437]).sum() > 100
+    assert gold(joined[:, 650:]).sum() > 100
+    assert gold(frame(kind, 6)[350:370, 350:370]).sum() > 40
+
+
+@pytest.mark.usefixtures("studio")
+def test_projection_eliminates_the_other_frequency():
+    lesson = runpy.run_path(str(SKILL / "scenes/projection_inner_product.py"))
+    kind = lesson["ProjectionInnerProduct"]
+    inspect(kind, [0, 2, 5, 8, 10, "end"])
+    x = np.linspace(-np.pi, np.pi, 4096, endpoint=False)
+    wave = np.sin(x) + np.sin(2*x) / 2
+    values = lesson["measure"](12)["values"]
+    for n in (1, 2):
+        projection = 2 * np.mean(wave * np.sin(n*x))
+        assert values[f"coefficient_{n}"]["value"] == pytest.approx(projection, abs=1e-6)
+    cancel = frame(kind, 4)
+    square = frame(kind, 6)
+    assert np.count_nonzero(np.abs(cancel[130:570, :640] - square[130:570, :640]) > 50) > 1500
+    assert np.count_nonzero(np.abs(square[130:570, 640:] - frame(kind, 9)[130:570, 640:]) > 50) > 1500
+
+
+@pytest.mark.usefixtures("studio")
+def test_partial_sum_resolves_peak_near_jump_and_changes_scale():
+    lesson = runpy.run_path(str(SKILL / "scenes/partial_sum_error.py"))
+    kind = lesson["PartialSumError"]
+    inspect(kind, [0, 2, 5, 8, 10, "end"])
+    assert lesson["measure"](6)["values"]["terms"]["value"] == 1
+    values = lesson["measure"](11)["values"]
+    assert values["terms"]["value"] == 5
+    assert values["peak_x"]["value"] == pytest.approx(np.pi / 10)
+    assert values["peak_height"]["value"] == pytest.approx(1.18233, abs=1e-4)
+    first, fifth, zoom = (frame(kind, t)[120:590] for t in (6, 9, 11))
+    assert (gold(first[:, :640]) != gold(fifth[:, :640])).sum() > 500
+    assert np.count_nonzero(np.abs(zoom - fifth) > 50) > 3000
+
 def gold(image):
     r, g, b = image.transpose(2, 0, 1)
     return (r > 1.2 * g) & (g > 1.3 * b) & (r > 30)

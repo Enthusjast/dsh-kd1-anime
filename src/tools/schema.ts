@@ -27,6 +27,7 @@ const scene = {
     elements: { type: 'array', required: true, items: element }, subtitle: string,
     duration: { ...numeric, description: '播放时长 0.1–10 秒，默认 3。' },
     time: { ...numeric, description: '静图和读数的时刻，默认 0。' },
+    keyTimes: { type: 'array', items: numeric, description: '视频需重点检查布局的时刻（秒），最多 32 个，取最接近的实际帧。' },
     axes: { type: 'boolean' }, xMin: numeric, xMax: numeric, yMin: numeric, yMax: numeric,
     xLabel: string, yLabel: string, assumptions: { type: 'array', items: string },
     readings: {
@@ -55,6 +56,7 @@ export const inputs = {
   },
   compare: {
     experimentId, baseRevision: revision,
+    atTime: { ...numeric, description: '两侧静图与读数共用的时刻（秒），默认继承基准修订。' },
     changes: {
       type: 'object', required: true, additionalProperties: true,
       description: '填写变化后的值；省略的参数继承基准修订，不恢复默认值。',
@@ -63,6 +65,7 @@ export const inputs = {
   },
   probe: {
     experimentId, revision,
+    output: { type: 'string', enum: ['png', 'data'], description: '默认 png；仅追问数值时用 data，不绘图、不附图。' },
     axis: { ...text, description: 't（时间）或已声明的数值参数名。' },
     at: { ...numeric, required: true, description: '参数取值或从动画起点算起的秒数。' },
     quantities: {
@@ -94,15 +97,26 @@ const observations = {
     },
   },
 } as const
+const probe = { type: 'object', additionalProperties: false, properties: {
+  axis: text, at: { type: 'number', required: true }, quantities: { type: 'array', items: string },
+} } as const
+const common = {
+  kind: { ...text, const: 'foreground' }, experimentId: text, revision: integer, topic: text, time: { ...numeric, required: true },
+  parameters: { type: 'object', additionalProperties: true, required: true },
+  effectiveParameters: { type: 'object', additionalProperties: true, required: true },
+  observations: { ...observations, required: true }, assumptions: { type: 'array', items: string, required: true },
+  warnings: { type: 'array', items: string }, view: text, cached: { type: 'boolean', required: true }, visualReview: text,
+} as const
+const data = {
+  type: 'object', additionalProperties: false,
+  properties: { ...common, probe: { ...probe, required: true }, output: { ...text, const: 'data' } },
+} as const
 const foreground = {
-  type: 'object', additionalProperties: true,
+  type: 'object', additionalProperties: false,
   properties: {
-    kind: { ...text, const: 'foreground' }, experimentId: text, revision: integer, topic: text, time: { ...numeric, required: true },
-    parameters: { type: 'object', additionalProperties: true, required: true },
-    observations: { ...observations, required: true }, assumptions: { type: 'array', items: { type: 'string' }, required: true },
-    view: text, media: { type: 'object', additionalProperties: true, required: true },
-    probe: { type: 'object', additionalProperties: false, properties: {
-      axis: text, at: { type: 'number', required: true }, quantities: { type: 'array', items: string },
+    ...common, probe, atTime: numeric,
+    media: { type: 'object', additionalProperties: false, required: true, properties: {
+      ...dimensions, layout: text, fps: numeric, duration: numeric, checkedAt: { type: 'array', items: numeric },
     } },
     baseRevision: { type: 'integer' }, baseObservations: observations,
     changes: { type: 'object', additionalProperties: true }, fixed: { type: 'object', additionalProperties: true },
@@ -111,13 +125,13 @@ const foreground = {
       properties: { name: text, value: { type: 'number', required: true }, unit: text },
     } },
     path: text, output: { ...text, enum: options.output.enum }, bytes: integer, sha256: text,
-    cached: { type: 'boolean', required: true }, visualReview: text, image,
+    image,
   },
 } as const
 export const resultSchema = {
-  oneOf: [foreground, {
+  oneOf: [foreground, data, {
     type: 'object', additionalProperties: false,
     properties: { kind: { ...text, const: 'background' }, jobId: text },
   }],
 } as const
-export type Foreground = InferValue<typeof foreground>
+export type Foreground = InferValue<typeof foreground> | InferValue<typeof data>

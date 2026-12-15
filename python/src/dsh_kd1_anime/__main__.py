@@ -71,6 +71,8 @@ def process(request):
 
     topic = request["topic"]
     scene = request["scene"]
+    if "atTime" in request:
+        scene = {**scene, "time": request["atTime"]}
     probe = request.get("probe")
     try:
         current = solve(topic, scene, request["parameters"], probe)
@@ -78,25 +80,32 @@ def process(request):
     except ValueError as error:
         return dict(status="error", code="invalid_arguments", message=str(error)[:512])
 
-    from .export import render
+    output = request["output"]
+    result = dict(status="ok", output=output, effectiveParameters=current.parameters,
+                  observations=current.observations, assumptions=current.assumptions, artifacts=[])
+    if probe and "quantities" in probe:
+        observations = {o["name"]: o for o in current.observations}
+        result["observations"] = [observations[k] for k in probe["quantities"]]
+    if output == "data":
+        return result
 
-    observations = {o["name"]: o for o in current.observations}
-    result = dict(
-        status="ok",
-        observations=[observations[k] for k in probe["quantities"]]
-        if probe and "quantities" in probe else current.observations,
-        assumptions=current.assumptions,
-    )
+    from .export import LayoutError, render
+
     if base:
         result["baseObservations"] = base.observations
         result["differences"] = [
             dict(name=old["name"], unit=old["unit"], value=new["value"] - old["value"])
-            for old in base.observations
-            if "value" in old and "value" in (new := observations[old["name"]])
+            for old, new in zip(base.observations, current.observations, strict=True)
+            if "value" in old and "value" in new
             and old["unit"] == new["unit"]
         ]
-    output = request["output"]
-    metadata = render(current, base, probe, output)
+    try:
+        metadata = render(current, base, probe, output)
+    except LayoutError as exc:
+        return dict(status="error", code=exc.code, message=str(exc))
+    warnings = current.warnings | base.warnings if base else current.warnings
+    if warnings:
+        result["warnings"] = sorted(warnings)
     result["artifacts"] = [check_media(Path(f"result.{output}"), metadata)]
     return result
 
@@ -113,11 +122,11 @@ def main():
             response = process(request)
         except ImportError as exc:
             response = dict(status="error", code="dependency_missing",
-                            message=f"无法导入 {exc.name}，请运行 kd1-env setup。")
+                            message=f"无法导入 {exc.name}，请运行 kd1-env doctor 检查依赖或用 kd1-env setup 修复。")
         except (OSError, RuntimeError, ValueError) as exc:
             print(str(exc)[:500], file=sys.stderr)
             response = dict(status="error", code="render_failed",
-                            message="绘制或媒体校验失败。请运行 kd1-env doctor 检查环境。")
+                            message="绘制或媒体校验失败，未生成可用结果。")
         response.update(protocolVersion=2, requestId=request["requestId"])
         validator("response")(response)
         channel.write(json.dumps(response, ensure_ascii=False, allow_nan=False).encode("utf-8"))

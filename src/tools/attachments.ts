@@ -10,6 +10,7 @@ import { hasCode, readImage } from '../results/media.js'
 type Delivery = { visualReview: string; image?: ImageAttachmentRef }
 
 export async function deliver(ctx: Context, agent: Agent, signal: AbortSignal, result: Result, nested: boolean): Promise<Delivery> {
+  if (result.output === 'data') return { visualReview: '纯数据探查，未绘图。' }
   if (result.output === 'mp4') return { visualReview: '短片已保存，未逐帧视觉复核。' }
   if (nested) return { visualReview: '程序调用返回数据与文件路径，未进行视觉复核。' }
   const store = ctx.get('attachments')

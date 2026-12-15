@@ -40,7 +40,9 @@ export async function execute(ctx: Context, agent: Agent, signal: AbortSignal, c
     const base = parent?.parameters
     const input = request({
       protocolVersion: 2, requestId: randomUUID(), operation,
-      topic: parent?.topic ?? args.topic, scene: parent?.scene ?? args.scene,
+      topic: parent?.topic ?? args.topic,
+      scene: comparing && args.atTime !== undefined ? { ...parent!.scene, time: args.atTime } : parent?.scene ?? args.scene,
+      ...(comparing && args.atTime !== undefined && { atTime: args.atTime }),
       parameters: comparing ? merge(base!, args.changes) : base ?? (args.parameters === undefined ? {} : args.parameters),
       ...(comparing && { base }),
       ...(operation === 'probe' && { probe: {
@@ -71,7 +73,15 @@ export async function execute(ctx: Context, agent: Agent, signal: AbortSignal, c
     if (first) await directory(dir, true)
     const number = input.probe ? selected : await commitRevision(dir, input, comparing ? selected : undefined, parent, product, key, signal)
     const { result, path, cached } = product
-    const { path: _file, bytes, sha256, ...media } = result.artifacts[0]
+    const common = {
+      experimentId, revision: number, topic: input.topic, parameters, effectiveParameters: result.effectiveParameters,
+      view, cached, time: input.probe?.axis === 't' ? input.probe.at : input.scene.time ?? 0,
+      observations: result.observations, assumptions: result.assumptions,
+      ...(input.probe && { probe: input.probe }),
+      ...(result.warnings && { warnings: result.warnings }),
+    }
+    if (input.output === 'data') return { ...common, output: 'data' }
+    const { path: _file, bytes, sha256, ...media } = result.artifacts[0]!
     const fixed: Parameters = {}
     const changes: Record<string, { from: number | string; to: number | string }> = {}
     if (comparing && base) {
@@ -81,10 +91,8 @@ export async function execute(ctx: Context, agent: Agent, signal: AbortSignal, c
       }
     }
     return {
-      experimentId, revision: number, topic: input.topic, parameters, view, output: input.output, path, bytes, sha256, media, cached,
-      time: input.probe?.axis === 't' ? input.probe.at : input.scene.time ?? 0,
-      observations: result.observations, assumptions: result.assumptions,
-      ...(input.probe && { probe: input.probe }),
+      ...common, output: input.output, path: path!, bytes, sha256, media,
+      ...(input.atTime !== undefined && { atTime: input.atTime }),
       ...(comparing && { baseRevision: selected, changes, fixed,
         baseObservations: result.baseObservations, differences: result.differences }),
     }

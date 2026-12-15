@@ -63,7 +63,7 @@ async function verified(path: string, meta: Pick<Media, 'bytes' | 'sha256'>) {
   return bytes
 }
 
-export async function readImage(result: Result) {
+export async function readImage(result: Exclude<Result, { output: 'data' }>) {
   return verified(result.path, result)
 }
 

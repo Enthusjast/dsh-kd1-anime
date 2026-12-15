@@ -69,7 +69,7 @@ def _stroke(segments, color, dashed):
     path.points = np.linspace(points[:, 0], points[:, 1], 4, axis=1).reshape(-1, 3)
     if dashed:
         length = sum(dist(a, b) for a, b in segments)
-        path = m.DashedVMobject(path, num_dashes=max(2, round(5 * length)), equal_lengths=False)
+        path = m.DashedVMobject(path, num_dashes=min(512, max(2, round(5 * length))), equal_lengths=False)
     return path
 
 
@@ -79,22 +79,42 @@ def _curve(plot, lesson, element, t):
         y = lesson.value(element["y"], t, u)
         return None if x is None or y is None else plot.point(x, y)
 
-    low, high = element.get("from", 0), element.get("to", 1)
-    count = 256
-    a = sample(low)
-    for i in range(1, count + 1):
-        b = sample(low + (high - low) * (i / count))
-        if a is not None and b is not None and (segment := plot.clip(a, b)):
-            # A pole or a conditional jump need not land on a sample. For
-            # large steps, require a midpoint consistent with a continuous arc.
-            step = dist(a, b)
-            if step > .13:
-                mid = sample(low + (high - low) * ((i - .5) / count))
-                if mid is None or max(dist(a, mid), dist(mid, b)) > .8 * step:
-                    a = b
-                    continue
+    # In the 8-unit GX frame use projected, not data, coordinates for error.
+    # A non-dyadic witness catches periodic signals vanishing at every midpoint.
+    tolerance = .75 * 8 / m.config.pixel_height
+    witness = .3819660112501051
+
+    def refine(lo, hi, a, b, depth):
+        if a is None or b is None:
+            return  # Do not bridge a known domain hole.
+        center = (lo + hi) / 2
+        mid = sample(center)
+        extra = sample(lo + witness * (hi - lo))
+        if mid is None or extra is None:
+            return
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        error = max(abs(mid[0] - a[0] - dx / 2), abs(mid[1] - a[1] - dy / 2),
+                    abs(extra[0] - a[0] - witness * dx), abs(extra[1] - a[1] - witness * dy))
+        if error > tolerance:
+            if depth:
+                yield from refine(lo, center, a, mid, depth - 1)
+                yield from refine(center, hi, mid, b, depth - 1)
+                return
+            lesson.warnings.add("曲线达到采样预算，局部细节可能缺失或混叠；请缩小区间，勿据图判断恒值。")
+            # A remaining jump, pole or unresolved oscillation is not a chord.
+            if max(dist(a, mid), dist(mid, b), dist(a, extra), dist(extra, b)) > .8 * dist(a, b):
+                return
+        if segment := plot.clip(a, b):
             yield segment
-        a = b
+
+    low, high = element.get("from", 0), element.get("to", 1)
+    # At most 64 * 2**5 strokes, even for pathological expressions.
+    lo, a = low, sample(low)
+    for i in range(1, 65):
+        hi = low + (high - low) * (i / 64)
+        b = sample(hi)
+        yield from refine(lo, hi, a, b, 5)
+        lo, a = hi, b
 
 
 def geometry(plot: Plot, lesson: Lesson, element: dict, t: float, color: str):

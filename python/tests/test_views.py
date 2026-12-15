@@ -80,6 +80,20 @@ def test_curves_split_at_unsampled_poles_and_jumps():
     assert not ((r > 220) & (g < 160) & (b < 160)).any()
 
 
+def test_high_frequency_motion_is_not_drawn_as_constant_zero():
+    scene = {"axes": True, "xMax": 1, "yMin": -1.2, "yMax": 1.2, "elements": [
+        dict(type="curve", x="u", y="sin(512*pi*u)", color="red"),
+    ]}
+    lesson = solve("高频波形", scene, {})
+    render(lesson, None, None, "png")
+    assert any("采样预算" in warning for warning in lesson.warnings)
+    with Image.open("result.png") as image:
+        r, g, b = np.array(image.convert("RGB"))[:, 200:1100].transpose(2, 0, 1)
+    red = (r > 220) & (g < 160) & (b < 160)
+    # The regular 1/256 knots lie at zero. Both sides of the zero line need ink.
+    assert red[185:290].sum() > 1000 and red[450:550].sum() > 1000
+
+
 def test_snapshot_and_probe_times_control_visibility_and_readings():
     scene = {"time": 1, "elements": [
         dict(type="point", x="2+4*t", y=3, end=1, color="red"),
@@ -103,6 +117,7 @@ def test_animation_advances_on_frame_clock_and_marks_encoding():
     result = render(solve("移动与出现", scene, {}), None, None, "mp4")
     assert Path(".encoding").is_file()
     assert result["duration"] == pytest.approx(.2)
+    assert result["checkedAt"] == pytest.approx([k / 30 for k in range(6)])
     with av.open("result.mp4") as container:
         stream, = container.streams.video
         codec = stream.codec_context
@@ -134,6 +149,18 @@ def test_crossing_curves_do_not_stack_their_labels():
     teal = (r < 150) & (g > 190) & (b > 180)
     purple = (r > 150) & (g < 202) & (b > 220)
     assert teal[346:375].sum() > 60 and purple[410:439].sum() > 60
+
+
+def test_video_reports_only_inspected_frames_including_transitions_and_key_times():
+    scene = {"duration": 2, "keyTimes": [.6, 2], "elements": [
+        dict(type="point", x="2+t", y=3, start=.3, end=1.1),
+    ]}
+    result = render(solve("关键帧", scene, {}), None, None, "mp4")
+    inspected = result["checkedAt"]
+    assert result["layout"] == "sampled" and len(inspected) < 60
+    assert inspected == sorted(set(inspected))
+    assert {i / 30 for i in (0, 8, 9, 10, 18, 30, 32, 33, 34, 59)} <= set(inspected)
+    assert max(b - a for a, b in zip(inspected, inspected[1:])) <= .101
 
 
 def test_failed_native_layout_does_not_signal_encoding():

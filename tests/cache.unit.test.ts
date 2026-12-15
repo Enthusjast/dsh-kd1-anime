@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
-import { keys } from '../src/experiments/store.js'
+import { keys, revision } from '../src/experiments/store.js'
+import { digest } from '../src/results/media.js'
 import { config } from '../src/config.js'
 import type { Request } from '../src/protocol.js'
 
@@ -42,6 +43,18 @@ it('separates adjacent increments and rebuilt venv dependencies without keying o
   expect(edited.view).not.toBe(initial.view)
   await writeFile(join(views, 'geometry.pyc'), 'ignored')
   expect(await keys(input, python)).toEqual(edited)
+})
+
+it('loads a pre-extension v2 comparison without requiring new parameters or media metadata', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kd1-legacy-'))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
+  const input: Request = {
+    protocolVersion: 2, requestId: 'legacy', operation: 'compare', output: 'png', topic: '速度',
+    parameters: { speed: 3 }, base: { speed: 1 }, scene: { time: .25, elements: [{ type: 'point', x: 't*speed', y: 2 }] },
+  }
+  await mkdir(join(dir, '2'))
+  await writeFile(join(dir, '2', 'revision.json'), JSON.stringify({ input, checksum: digest(JSON.stringify(input)), baseRevision: 1 }))
+  expect(await revision(dir, 2)).toEqual(input)
 })
 
 it('rejects workspace-relative interpreters and invalid timeout overrides', () => {

@@ -16,6 +16,24 @@
         "status": {
           "const": "ok"
         },
+        "output": { "enum": ["png", "mp4", "data"] },
+        "effectiveParameters": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$" },
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "number", "minimum": -1000000, "maximum": 1000000 },
+              { "type": "string", "minLength": 1, "maxLength": 40 }
+            ]
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "maxItems": 8,
+          "uniqueItems": true
+        },
         "observations": {
           "type": "array",
           "items": {
@@ -72,7 +90,9 @@
                   },
                   "status": {
                     "enum": [
-                      "undefined"
+                      "undefined",
+                      "overflow",
+                      "budget_exceeded"
                     ]
                   },
                   "reason": {
@@ -159,7 +179,9 @@
                   },
                   "status": {
                     "enum": [
-                      "undefined"
+                      "undefined",
+                      "overflow",
+                      "budget_exceeded"
                     ]
                   },
                   "reason": {
@@ -229,8 +251,16 @@
               "layout": {
                 "enum": [
                   "passed",
+                  "sampled",
                   "skipped"
                 ]
+              },
+              "checkedAt": {
+                "type": "array",
+                "items": { "type": "number", "minimum": 0, "maximum": 10 },
+                "minItems": 1,
+                "maxItems": 300,
+                "uniqueItems": true
               },
               "fps": {
                 "const": 30
@@ -261,9 +291,15 @@
             "additionalProperties": false
           },
           "maxItems": 1,
-          "minItems": 1
+          "minItems": 0
         }
       },
+      "if": { "properties": { "artifacts": { "maxItems": 0 } } },
+      "then": {
+        "required": ["output", "effectiveParameters"],
+        "properties": { "output": { "const": "data" }, "baseObservations": false, "differences": false }
+      },
+      "else": { "properties": { "output": { "enum": ["png", "mp4"] } } },
       "required": [
         "protocolVersion",
         "requestId",
@@ -293,6 +329,10 @@
           "enum": [
             "invalid_arguments",
             "render_failed",
+            "layout_overlap",
+            "out_of_frame",
+            "small_text",
+            "layout_issue",
             "accuracy_failed",
             "dependency_missing"
           ]

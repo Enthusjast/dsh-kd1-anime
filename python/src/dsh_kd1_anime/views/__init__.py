@@ -17,6 +17,7 @@ TEAL = "#58E2CD"
 GOLD = "#FFCA69"
 COLORS = {"teal": TEAL, "gold": GOLD, "blue": "#78BAFF", "purple": "#C7AEFF",
           "white": INK, "muted": MUTED, "red": "#FF8986"}
+_UNAVAILABLE = {"undefined": "未定义", "overflow": "数值溢出", "budget_exceeded": "超出计算预算"}
 
 
 def _number(value: float) -> str:
@@ -223,7 +224,7 @@ def _readings(scene, lesson, probe, video, cx, width, compare):
                 unit = "" if obs["unit"] == "1" else " " + obs["unit"]
                 text, color = _number(obs["value"]) + unit, TEAL
             else:
-                text, color = "未定义", GOLD
+                text, color = _UNAVAILABLE[obs["status"]], GOLD
             yield _text(text, space, height, color).move_to((x, y, 0))
 
     dynamic = any(re.search(r"\bt\b", str(r["expr"])) for r in readings)

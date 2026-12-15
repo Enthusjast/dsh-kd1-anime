@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { lstat, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import { root, version } from '../config.js'
 import { Failure, invalid } from '../contracts.js'
@@ -32,7 +32,7 @@ async function workerFingerprint(site: string) {
   return Promise.all(paths.map(async path => [path, digest(await readFile(path))]))
 }
 
-export async function keys(input: Request, python: string) {
+export async function workerIdentity(python: string): Promise<string> {
   const interpreter = await stat(python).catch(error => {
     if (hasCode(error, 'ENOENT', 'EACCES')) throw new Failure('python_unavailable', '找不到专用解释器，请运行 kd1-env setup 或配置 python。')
     throw error
@@ -51,7 +51,12 @@ export async function keys(input: Request, python: string) {
     }
   }))
   const identity = [version, lock, python, interpreter.dev, interpreter.ino, interpreter.mtimeMs, libraries]
-  const computation = digest(JSON.stringify([identity, input.protocolVersion, input.scene, input.parameters, input.probe], canonical))
+  return digest(JSON.stringify(identity))
+}
+
+export async function keys(input: Request, python: string) {
+  const identity = await workerIdentity(python)
+  const computation = digest(JSON.stringify([identity, input.protocolVersion, input.scene, input.atTime, input.parameters, input.probe], canonical))
   const view = digest(JSON.stringify([computation, input.topic, input.operation, input.base, input.output, 'zh-CN', '1280x720', 30], canonical))
   return { computation, view }
 }
@@ -80,7 +85,7 @@ export async function revision(dir: string, number: number) {
   }
 }
 
-export type Product = { result: Response; path: string; cached: boolean }
+export type Product = { result: Response; path?: string; cached: boolean }
 
 // Only validated response data is reused. The caller never supplies an artifact location.
 export async function lookup(cache: string, key: string, input: Request): Promise<Product | undefined> {
@@ -89,6 +94,7 @@ export async function lookup(cache: string, key: string, input: Request): Promis
     if (!entry || entry.key !== key || digest(JSON.stringify(entry.result) ?? '') !== entry.checksum) return
     const result = response(JSON.stringify(entry.result), { ...input, requestId: entry.result?.requestId })
     const media = result.artifacts[0]
+    if (!media) return { result, cached: true }
     const path = join(cache, media.sha256 + '.' + input.output)
     await verify(path, media)
     return { path, result, cached: true }
@@ -101,13 +107,23 @@ export async function lookup(cache: string, key: string, input: Request): Promis
 
 export async function publish(cache: string, key: string, input: Request, attempt: string, result: Response): Promise<Product> {
   const media = result.artifacts[0]
-  const from = join(attempt, media.path)
-  await verify(from, media)
-  const path = join(cache, media.sha256 + '.' + input.output)
   const temp = join(attempt, 'entry.json')
   await writeFile(temp, JSON.stringify({ key, result, checksum: digest(JSON.stringify(result)) }), { flag: 'wx' })
-  await directory(cache)
-  await rename(from, path)
+  let path: string | undefined
+  if (media) {
+    const from = join(attempt, media.path)
+    await verify(from, media)
+    await directory(cache)
+    path = join(cache, media.sha256 + '.' + input.output)
+    // A cache miss (e.g. after a worker update) may still hit the same content digest.
+    const target = await lstat(path).catch(error => {
+      if (!hasCode(error, 'ENOENT')) throw error
+    })
+    if (target && (!target.isFile() || target.nlink !== 1)) {
+      throw new Failure('unsafe_path', '实验产物目标包含链接或非普通文件。')
+    }
+    await rename(from, path)
+  } else await directory(cache)
   await rename(temp, join(cache, key + '.json'))
   return { result, path, cached: false }
 }

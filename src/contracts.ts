@@ -9,11 +9,12 @@ export type Scene = {
   readings?: { name: string; expr: string | number; label?: string; unit?: string }[]
   duration?: number
   time?: number
+  keyTimes?: number[]
 } & Args
-export type Output = 'png' | 'mp4'
-export type Result = Args & {
-  experimentId: string; revision: number; path: string; output: Output; bytes: number; sha256: string
-}
+export type Output = 'png' | 'mp4' | 'data'
+export type Result = Args & { experimentId: string; revision: number } & (
+  { output: 'data' } | { output: 'png' | 'mp4'; path: string; bytes: number; sha256: string }
+)
 export type Config = { python: string; timeoutMs: number }
 export class Failure extends Error {
   readonly code: string

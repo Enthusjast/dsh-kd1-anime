@@ -29,15 +29,21 @@ def number(value, low: float = -1e6, high: float = 1e6) -> float:
     return float(value)
 
 
+class _BudgetExceeded(ArithmeticError):
+    pass
+
+
 def _bounded(value: float) -> float:
     if not -1e100 <= value <= 1e100:
-        raise ArithmeticError
+        if not math.isfinite(value):
+            raise OverflowError
+        raise _BudgetExceeded
     return value
 
 
 def _power(base: float, exponent: float) -> float:
     if abs(exponent) > 64:
-        raise ArithmeticError
+        raise _BudgetExceeded
     # Floating-point power only: no arbitrary-sized integers or complex numbers.
     return _bounded(math.pow(base, exponent))
 
@@ -124,14 +130,17 @@ class Expression:
 
         self._function = build(root)
         if not uses_time and not self.uses_u:
-            constant = self.value(0.0, None)
+            constant = self.evaluate(0.0)
             self._function = lambda t, u: constant
 
-    def value(self, t: float, u: float | None) -> float | None:
+    def evaluate(self, t: float, u: float | None = None) -> float | str:
         if self.uses_u and u is None:
-            return None
+            return "undefined"
         try:
             return self._function(float(t), 0.0 if u is None else float(u))
-        except (ArithmeticError, ValueError):
-            # A domain hole in one sample is not an error in the lesson description.
-            return None
+        except _BudgetExceeded:
+            return "budget_exceeded"
+        except OverflowError:
+            return "overflow"
+        except (ZeroDivisionError, ValueError):
+            return "undefined"

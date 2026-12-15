@@ -310,6 +310,12 @@
           "minimum": 0,
           "maximum": 10
         },
+        "keyTimes": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0, "maximum": 10 },
+          "maxItems": 32,
+          "uniqueItems": true
+        },
         "axes": {
           "type": "boolean"
         },
@@ -435,6 +441,7 @@
     "base": {
       "$ref": "#/definitions/parameters"
     },
+    "atTime": { "type": "number", "minimum": 0, "maximum": 10 },
     "probe": {
       "type": "object",
       "properties": {
@@ -463,10 +470,7 @@
       "additionalProperties": false
     },
     "output": {
-      "enum": [
-        "png",
-        "mp4"
-      ]
+      "enum": ["png", "mp4", "data"]
     }
   },
   "required": [
@@ -485,6 +489,8 @@
         "operation": {
           "const": "visualize"
         },
+        "output": { "enum": ["png", "mp4"] },
+        "atTime": false,
         "probe": false,
         "base": false
       }
@@ -497,6 +503,7 @@
         "operation": {
           "const": "compare"
         },
+        "output": { "enum": ["png", "mp4"] },
         "probe": false
       }
     },
@@ -509,9 +516,8 @@
           "const": "probe"
         },
         "base": false,
-        "output": {
-          "const": "png"
-        }
+        "atTime": false,
+        "output": { "enum": ["png", "data"] }
       }
     }
   ]

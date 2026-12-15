@@ -12,13 +12,13 @@ import { inputs, resultSchema, type Foreground } from './schema.js'
 
 const descriptions = {
   visualize: '按学习者自选主题绘制图解或动画。将内容编排为 scene 图元、文字及可选读数，topic 仅作标题。无需题型编号。先参考 dsh-kd1-anime 技能。',
-  compare: '从指定基准修订派生对照图，保留原版，列出改动、固定条件和数值差异。优先只改一个因素。',
-  probe: '读取指定修订在给定位置的量、单位、方法或不可用原因，返回局部静图，不修改修订。',
+  compare: '从指定修订派生同尺度对照，列出改动、固定条件和数值差异。用 atTime 在同一秒对照。',
+  probe: '只读探查指定位置的量、单位和方法。parameters 是基准，effectiveParameters 是实际取值。只要读数时选 output:data，不生成图。',
 }
 
 class ExperimentError extends HarnessError {}
 
-function reportFailure(error: unknown, signal: AbortSignal): never {
+export function reportFailure(error: unknown, signal: AbortSignal): never {
   signal.throwIfAborted()
   if (!(error instanceof Failure)) throw error
   if (error.code === 'invalid_arguments') throw new ToolArgsError([error.message])
@@ -71,11 +71,12 @@ export function registerTools(ctx: Context, config: Config, queue: RenderQueue, 
         schema: resultSchema,
         render(_args, value) {
           const text = { type: 'text' as const, text: JSON.stringify(value) }
-          if (value.kind === 'background' || !value.image) return [text]
+          if (value.kind === 'background' || value.output === 'data' || !value.image) return [text]
           return [text, { type: 'image', attachment: value.image as ImageAttachmentRef }]
         },
         presentationMeta(_args, value): Record<string, string | number> {
-          return value.kind === 'background' ? { jobId: value.jobId } : { path: value.path, revision: value.revision }
+          if (value.kind === 'background') return { jobId: value.jobId }
+          return value.output === 'data' ? { revision: value.revision } : { path: value.path, revision: value.revision }
         },
       },
     }))

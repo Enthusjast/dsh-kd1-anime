@@ -17,6 +17,13 @@ def _check_name(name: str) -> None:
         raise ValueError("名称须为字母开头、长度不超过 32 的非保留 ASCII 标识符。")
 
 
+_REASONS = {
+    "undefined": "表达式在此处无定义，请检查分母或函数定义域。",
+    "overflow": "浮点计算溢出，无法报告有限数值。",
+    "budget_exceeded": "超出插件计算预算（幂指数绝对值最多 64，中间值绝对值最多 1e100），不能据此判定无定义。",
+}
+
+
 @dataclass(slots=True)
 class Lesson:
     topic: str
@@ -26,6 +33,7 @@ class Lesson:
     duration: float
     assumptions: list[str]
     observations: list[dict] = field(init=False)
+    warnings: set[str] = field(default_factory=set, init=False)
     _expressions: dict[str, Expression] = field(default_factory=dict, init=False)
 
     def _prepare(self, expr: str | float, *, curve: bool = False) -> None:
@@ -39,7 +47,8 @@ class Lesson:
 
     def value(self, expr: str | float, t: float, u: float | None = None) -> float | None:
         if isinstance(expr, str):
-            return self._expressions[expr].value(t, u)
+            value = self._expressions[expr].evaluate(t, u)
+            return None if isinstance(value, str) else value
         return float(expr)
 
     def label(self, text: str) -> str:
@@ -55,9 +64,10 @@ class Lesson:
         results = []
         for reading in self.scene.get("readings", ()):
             name = reading["name"]
-            value = self.value(reading["expr"], t)
-            if value is None:
-                results.append(dict(name=name, status="undefined", reason="表达式在此处无定义或超出数值范围。"))
+            expr = reading["expr"]
+            value = self._expressions[expr].evaluate(t) if isinstance(expr, str) else float(expr)
+            if isinstance(value, str):
+                results.append(dict(name=name, status=value, reason=_REASONS[value]))
             else:
                 results.append(dict(name=name, status="approximate", value=value,
                                     unit=reading.get("unit", "1"), method="expression",
@@ -81,6 +91,8 @@ def solve(topic: str, scene: dict, parameters: dict, probe: dict | None = None) 
 
     duration = number(scene.get("duration", 3), 0.1, 10)
     time = number(scene.get("time", 0), 0, duration)
+    for key_time in scene.get("keyTimes", ()):
+        number(key_time, 0, duration)
     if probe is not None:
         axis = probe["axis"]
         if axis == "t":

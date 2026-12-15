@@ -78,11 +78,15 @@ def test_numeric_language(expr, expected):
     assert snapshot(expr, a=2)["value"] == pytest.approx(expected)
 
 
-@pytest.mark.parametrize("expr", ["1/0", "sqrt(-1)", "log(0)", "(-1)**0.5", "exp(900)",
-                                   "2**65", "1**-65", "(1000**40) * 0"])
-def test_domain_and_resource_limits_never_report_nonfinite_or_fabricated_values(expr):
+@pytest.mark.parametrize("expr,status", [
+    ("1/0", "undefined"), ("sqrt(-1)", "undefined"), ("log(0)", "undefined"), ("(-1)**0.5", "undefined"),
+    ("exp(900)", "overflow"), ("exp(t+900)", "overflow"), ("2**65", "budget_exceeded"),
+    ("1**-65", "budget_exceeded"), ("(1000**40) * 0", "budget_exceeded"),
+])
+def test_domain_and_resource_limits_never_report_nonfinite_or_fabricated_values(expr, status):
     result = snapshot(expr)
-    assert result["status"] == "undefined" and result["reason"] and "value" not in result
+    assert result["status"] == status and result["reason"] and "value" not in result
+    assert {"undefined": "定义域", "overflow": "溢出", "budget_exceeded": "计算预算"}[status] in result["reason"]
 
 
 @pytest.mark.parametrize("expr", [
@@ -114,6 +118,7 @@ def test_probe_rejects_invalid_axes_values_and_quantities(probe):
 
 @pytest.mark.parametrize("overrides", [
     {"xMin": 12}, {"yMax": 1e-7}, {"duration": 2, "time": 3},
+    {"duration": 2, "keyTimes": [1, 2.1]},
     {"elements": [{**POINT, "start": 2, "end": 1}]}, {"elements": [{**POINT, "end": 4}]},
     {"elements": [{"type": "curve", "x": "u", "y": 1, "from": 1}]},
     {"elements": [{"type": "circle", "x": 1, "y": 2, "radius": "missing"}]},

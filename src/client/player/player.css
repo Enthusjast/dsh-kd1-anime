@@ -1,0 +1,126 @@
+.kd1 .kd1-player {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.kd1 .kd1-player-compact { gap: 5px; }
+.kd1 .kd1-screen {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  border-radius: 8px;
+  background: var(--kd1-soft);
+}
+.kd1 .kd1-player:fullscreen {
+  padding: 12px;
+  box-sizing: border-box;
+  align-content: start;
+  overflow: auto;
+  background: Canvas;
+  color: CanvasText;
+}
+.kd1 .kd1-player:fullscreen .kd1-screen { max-height: 75vh; }
+.kd1 .kd1-backdrop, .kd1 .kd1-surface {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+}
+.kd1 .kd1-picture {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--kd1-muted);
+  text-align: center;
+  overflow: auto;
+}
+.kd1 .kd1-picture img, .kd1 .kd1-surface video, .kd1 .kd1-surface canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.kd1 .kd1-surface video, .kd1 .kd1-surface canvas { background: #000; }
+.kd1 .kd1-player-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.kd1 .kd1-scrub input[type=range] {
+  flex: 1 1 7rem;
+  margin: 0;
+  padding: 0;
+  min-height: 28px;
+  border: 0;
+  accent-color: var(--kd1-accent);
+  cursor: pointer;
+  background: transparent;
+}
+.kd1 .kd1-scrub span { margin-inline-start: auto; }
+.kd1 .kd1-player .kd1-play, .kd1 .kd1-strip button[aria-current] {
+  border-color: var(--kd1-accent);
+  background: var(--kd1-soft);
+  font-weight: 600;
+}
+.kd1 .kd1-play { min-inline-size: 4.5em; }
+.kd1 .kd1-strip {
+  display: flex;
+  gap: 8px;
+  padding: 4px;
+  overflow-x: auto;
+  align-items: stretch;
+}
+.kd1 .kd1-strip button {
+  display: grid;
+  align-content: start;
+  flex: 0 0 min(7.5rem, 90%);
+  gap: 4px;
+  padding: 4px;
+  white-space: normal;
+}
+.kd1 .kd1-player-compact .kd1-strip button { flex-basis: min(6rem, 90%); }
+.kd1 .kd1-strip .kd1-picture { aspect-ratio: 16 / 9; height: auto; border-radius: 4px; }
+.kd1 .kd1-frame-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kd1 .kd1-subtitle {
+  min-block-size: 1.5em;
+  line-height: 1.5;
+  text-align: center;
+  white-space: pre-wrap;
+  font-size: 1.08em;
+}
+.kd1 .kd1-cues, .kd1 .kd1-question { display: grid; gap: 6px; }
+.kd1 .kd1-cues button {
+  display: flex;
+  text-align: start;
+  gap: 8px;
+  white-space: pre-wrap;
+}
+.kd1 .kd1-cues button span:first-child { flex-shrink: 0; color: var(--kd1-muted); }
+.kd1 .kd1-question textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  box-sizing: border-box;
+  margin-block-start: 6px;
+}
+.kd1 .kd1-reading dl { margin: 4px 0; }
+.kd1 .kd1-reading dl > div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  border-block-end: 1px solid var(--kd1-line);
+}
+.kd1 .kd1-reading dd { margin: 0; text-align: end; }
+@media (pointer: coarse) {
+  .kd1 .kd1-player button, .kd1 .kd1-player select, .kd1 .kd1-scrub input[type=range] { min-height: 44px; }
+}

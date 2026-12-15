@@ -6,7 +6,9 @@
   "type": "module",
   "main": "./dist/index.js",
   "exports": {
-    ".": "./dist/index.js"
+    ".": "./dist/index.js",
+    "./client": "./dist/client.js",
+    "./package.json": "./package.json"
   },
   "bin": {
     "kd1-env": "./dist/env.js"
@@ -20,6 +22,14 @@
     "python/src/**/*.py"
   ],
   "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-ui-slots", "@deepseek-ai/dsh-client-locale"]
+    },
+    "meta": {
+      "title": "KD1 · 学习动画",
+      "description": "在对话中播放、暂停追问和对照 ManimGX 实验。"
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
@@ -47,6 +57,7 @@
     "pngjs": "^7.0.0"
   },
   "peerDependencies": {
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.2",
     "@deepseek-ai/cordis": "~4.2.0",
     "@deepseek-ai/dsh-agent": "0.3.0-rc.2",
     "@deepseek-ai/dsh-attachment": "0.3.0-rc.2",
@@ -65,8 +76,10 @@
     "@deepseek-ai/cordis": "~4.2.0",
     "@deepseek-ai/dsh-agent": "0.3.0-rc.2",
     "@deepseek-ai/dsh-agent-loop-testkit": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-api-session-controller": "0.3.0-rc.2",
     "@deepseek-ai/dsh-attachment": "0.3.0-rc.2",
     "@deepseek-ai/dsh-attachment-local": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-connection": "0.3.0-rc.2",
     "@deepseek-ai/dsh-error": "0.3.0-rc.2",
     "@deepseek-ai/dsh-jobs": "0.3.0-rc.2",
     "@deepseek-ai/dsh-jobs-local": "0.3.0-rc.2",
@@ -74,6 +87,8 @@
     "@deepseek-ai/dsh-sandbox": "0.3.0-rc.2",
     "@deepseek-ai/dsh-sandbox-local": "0.3.0-rc.2",
     "@deepseek-ai/dsh-sandbox-policy": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-query": "0.3.0-rc.2",
     "@deepseek-ai/dsh-session-store": "0.3.0-rc.2",
     "@deepseek-ai/dsh-skill": "0.3.0-rc.2",
     "@deepseek-ai/dsh-subprocess": "0.3.0-rc.2",
@@ -85,6 +100,9 @@
     "@deepseek-ai/schemastery": "~3.20.0",
     "@types/node": "^24",
     "@types/pngjs": "^6",
+    "@types/react": "^18.3.33",
+    "esbuild": "0.27.3",
+    "react": "18.3.1",
     "typescript": "~6.0.3",
     "vitest": "^4.1.0"
   }

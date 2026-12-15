@@ -7,7 +7,7 @@ permissions:
 jobs:
   candidate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -21,6 +21,17 @@ jobs:
       - run: uv sync --project python --locked --python 3.13
       - run: pnpm typecheck && pnpm test:unit && pnpm test:contract
       - run: uv run --project python --locked pytest
+      - name: Report isolated scene availability
+        run: |
+          pnpm build
+          node --input-type=module <<'JS'
+          import { isolationAvailable } from './dist/runtime/isolation.js'
+          import { resolve } from 'node:path'
+          import { appendFileSync } from 'node:fs'
+          const available = await isolationAvailable(resolve('python/.venv/bin/python'))
+          if (!available) console.log('::warning::Native Python scenes NOT verified: required Linux isolation unavailable. No unsandboxed fallback.')
+          appendFileSync(process.env.GITHUB_ENV, `KD1_REQUIRE_ISOLATION=${available ? 1 : 0}\n`)
+          JS
       - run: pnpm test:dsh
       - run: pnpm test:release
       - run: uv run --project python --locked --python 3.14 pytest

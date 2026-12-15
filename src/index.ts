@@ -9,6 +9,7 @@ import { isolationPlatform } from './runtime/capability.js'
 import { minimalSkill } from './skill.js'
 import { RenderQueue } from './tools/queue.js'
 import { PythonSetup } from './runtime/setup.js'
+import { registerLessons } from './media/routes.js'
 
 export const name = 'dsh-kd1-anime'
 export const inject = ['tools', 'skills', 'workingDirectory', 'sandboxPolicy', 'subprocess']
@@ -58,4 +59,5 @@ export function apply(ctx: Context, raw?: Config): void {
     return async () => { await Promise.all([queue.close(), setup?.close()]) }
   })
   registerScene(ctx, settings, queue, setup)
+  ctx.inject(['connection', 'sessionController', 'sessionQuery'], scope => registerLessons(scope, settings, queue, setup))
 }

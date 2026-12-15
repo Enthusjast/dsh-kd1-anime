@@ -7,7 +7,7 @@ import type { Config } from './contracts.js'
 export const root = fileURLToPath(new URL('../', import.meta.url))
 export const version: string = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
 // Keep the previous same-version worker available for rollback and concurrent sessions.
-export const environment = join(homedir(), '.local', 'share', 'dsh-kd1-anime', `${version}-teaching`)
+export const environment = join(homedir(), '.local', 'share', 'dsh-kd1-anime', `${version}-cards`)
 
 export type PluginConfig = Config & { pythonScenes: boolean; sceneAssets: Record<string, string> }
 

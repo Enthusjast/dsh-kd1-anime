@@ -13,6 +13,7 @@ import { reportFailure } from './errors.js'
 import { isolationPlatform } from '../runtime/capability.js'
 import { renderJob } from './jobs.js'
 import type { RenderQueue } from './queue.js'
+import { eventRef, hashes, modelContent, publishResult } from '../media/events.js'
 
 const moment = { oneOf: [{ type: 'number' }, { type: 'string', const: 'end' }] } as const
 const text = { type: 'string', required: true } as const
@@ -62,9 +63,9 @@ export function registerScene(ctx: Context, settings: PluginConfig, queue: Rende
       inspectionId: { type: 'string', description: '绑定同实例的检查批次。select 必填。' },
       step: { type: 'string', description: '稳定步骤标识，小写字母开头，可含数字和连字符。describe 指定步骤时只另传 experimentId。' },
       expectedVersion: { type: 'integer', description: 'select/notes：上次已选版本号，首次 select 用 0。' },
-      measureId: { type: 'string' }, reviewFrameId: { type: 'string', description: '选视频时提供从该视频解码的已看帧批次。' },
+      measureId: { type: 'string', description: '读数参与结论时传同刻 measure 的 batchId。' }, reviewFrameId: { type: 'string', description: '选视频时提供从该视频解码的已看帧批次。' },
       reviewedSha256: { type: 'string' }, reviewedAt: { type: 'number', description: '所看 PNG 的 actualTime。' },
-      question: { type: 'string', description: 'select 必填。与 frame 的 reviewTarget 各字段平铺提交，勿传嵌套对象。' },
+      question: { type: 'string', description: 'select 必填。把视频的 videoTarget 或静图的 reviewTarget 字段平铺提交。' },
       explanation: { type: 'string', description: 'select 必填：面向学习者的解释。' },
       reasoning: { type: 'string', description: 'select 必填：独立依据、条件与容差。' },
       observation: { type: 'string', description: 'select 必填：实际读图所见。' },
@@ -78,6 +79,8 @@ export function registerScene(ctx: Context, settings: PluginConfig, queue: Rende
       at: { ...moment, description: 'frame：秒数或 end。measure：完整检查范围内的秒数，不能用 end。' },
       quantities: { type: 'array', items: { type: 'string' }, description: '仅 measure：可选的量名列表，最多 16 个，取自源码 measure(t) 的 values。' },
       preset: { type: 'string', enum: ['draft', 'final'], description: 'render 默认 draft；frame 默认优先从同版已有视频解码。' },
+      reviewFrames: { type: 'array', items: moment, description: 'render：1–4 个秒数或 end，一次验片抽帧。实际读图后选视频用 videoTarget，选静图用 reviewTarget。' },
+      chapters: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { start: { type: 'number', required: true }, end: { type: 'number', required: true }, text } }, description: 'select 视频：至多 12 段不重叠的字幕与章节，秒数和纯文本。' },
       background: { type: 'boolean', description: '仅 render：用 job_output 读取完成结果，不要将 jobId 当成成片。' },
     },
     async execute(input, exec) {
@@ -102,30 +105,41 @@ export function registerScene(ctx: Context, settings: PluginConfig, queue: Rende
           if (!jobs) throw new ToolContextUnavailableError('当前宿主没有后台任务服务，请使用前台模式。')
           const jobId = jobs.start({
             kind: 'kd1', label: `原生场景 · ${args.experimentId} · ${args.revision}`, owner: agent.id,
-            toolCall: { callId: exec.callId, rootCallId: exec.rootCallId }, run: () => renderJob(queue, run),
+            toolCall: { callId: exec.callId, rootCallId: exec.rootCallId }, run: () => renderJob(queue, async control => {
+              const value = await run(control)
+              if ('batchId' in value) publishResult(agent, exec.callId, value, ctx)
+              return value
+            }),
           })
           return { kind: 'background' as const, jobId }
         }
         const value = args.action === 'describe' ? await run(signal) : await queue.run(signal, run)
+        const workspaceId = eventRef(ctx, agent)
         const preview = 'artifacts' in value && value.artifacts.find(a => a.kind !== 'video')
         const delivery = preview ? await deliver(ctx, agent, signal, {
           experimentId: value.experimentId, revision: value.revision,
           path: join(await workspace(ctx, agent, signal), preview.path), bytes: preview.bytes, sha256: preview.sha256,
         }, exec.parent !== undefined) : { visualReview: args.action === 'measure'
           ? '场景计算值，不是独立验算；未绘图。' : '仅返回记录或诊断，未进行视觉复核。' }
-        return { kind: 'foreground', ...value, visualReview: delivery.visualReview,
+        return { kind: 'foreground', ...value, workspaceId, visualReview: delivery.visualReview,
           ...(delivery.image && { image: { ...delivery.image } }) } as InferValue<typeof output>
       } catch (error) { return reportFailure(error, signal) }
     },
     output: {
       schema: output,
       render(_args, value) {
-        const content = { type: 'text' as const, text: JSON.stringify(value) }
+        const content = { type: 'text' as const, text: JSON.stringify(modelContent(value)) }
         if (value.kind === 'background' || !value.image) return [content]
         return [content, { type: 'image', attachment: value.image as unknown as ImageAttachmentRef }]
       },
       presentationMeta(_args, value): Record<string, string | number> {
-        return value.kind === 'background' ? { jobId: value.jobId } : { experimentId: value.experimentId, revision: value.revision }
+        if (value.kind === 'background') return { jobId: value.jobId }
+        const meta: Record<string, string | number> = { experimentId: value.experimentId, revision: value.revision }
+        for (const key of ['action', 'workspaceId', 'instanceId', 'inspectionId', 'batchId', 'step', 'version', 'videoBatchId']) {
+          const field = value[key]
+          if (typeof field === 'string' || typeof field === 'number') meta[key] = field
+        }
+        return { ...meta, ...hashes(value) }
       },
     },
   }))

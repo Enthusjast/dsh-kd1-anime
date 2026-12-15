@@ -3,6 +3,19 @@ export class RenderQueue {
   private readonly shutdown = new AbortController()
   private readonly waiting = new Set<PromiseWithResolvers<void>>()
   private idle?: PromiseWithResolvers<void>
+  private readonly previews = new Map<string, AbortController>()
+
+  // A new preview can only supersede another request in its own lane, never a render.
+  async preview<T>(key: string, caller: AbortSignal, task: (signal: AbortSignal) => Promise<T>) {
+    this.previews.get(key)?.abort()
+    const current = new AbortController()
+    this.previews.set(key, current)
+    try {
+      return await this.run(AbortSignal.any([caller, current.signal]), task)
+    } finally {
+      if (this.previews.get(key) === current) this.previews.delete(key)
+    }
+  }
 
   async run<T>(caller: AbortSignal, render: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const signal = AbortSignal.any([caller, this.shutdown.signal])

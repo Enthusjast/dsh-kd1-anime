@@ -34,6 +34,55 @@ def _check_gap(buff):
         raise ValueError("间距须为非负有限值")
 
 
+class MeasurementLabel(m.VGroup):
+    """A numeric measure(t)['values'] entry, or a zero-argument function returning one.
+
+    Only the glyphs are rounded. The native DecimalNumber keeps the raw value;
+    units are literal text, with '1' denoting a dimensionless number.
+    """
+
+    def __init__(self, reading, *, decimals=2, font_size=48, color=m.WHITE):
+        if type(decimals) is not int or decimals < 0:
+            raise ValueError("小数位数须为非负整数")
+        value, unit = self._parts(reading() if callable(reading) else reading)
+        self.number = m.DecimalNumber(value, num_decimal_places=decimals, font_size=font_size,
+                                      color=color, edge_to_fix=m.ORIGIN)
+        super().__init__(self.number)
+        self.unit = "1"
+        self._arrange(unit)
+        if callable(reading):
+            self.add_updater(lambda obj: obj._refresh(reading()))
+
+    @staticmethod
+    def _parts(reading):
+        value, unit = reading.get("value"), reading.get("unit")
+        if type(value) not in (int, float) or not isfinite(value) or not isinstance(unit, str) or not unit.strip():
+            raise ValueError("读数须包含有限 value 和非空 unit，未定义的量请另作说明")
+        return value, unit
+
+    def _arrange(self, unit):
+        if unit != self.unit:
+            if self.unit != "1":
+                self.remove(self[1])
+            if unit != "1":
+                self.add(m.Text(unit, font_size=self.number.font_size * 0.8, color=self.number.get_color()))
+            self.unit = unit
+        if unit != "1":
+            self.arrange(m.RIGHT, buff=0.14)
+
+    def _refresh(self, reading):
+        value, unit = self._parts(reading)
+        if value == self.number.get_value() and unit == self.unit:
+            return
+        if unit == self.unit == "1":
+            self.number.set_value(value)
+            return
+        center = self.get_center()
+        self.number.set_value(value)
+        self._arrange(unit)
+        self.move_to(center)
+
+
 class TeachingLayout:
     """Use split (diagram/formulas), compare (equal columns), or vertical (two rows).
 
@@ -187,3 +236,25 @@ class TeachingLayout:
         self.scene.add(obj)
         self._owned[key] = obj
         return obj
+
+
+class Caption:
+    """Own one top or bottom caption. Replace it with text or a fresh GX label group."""
+
+    def __init__(self, scene, *, edge=m.DOWN, margin=0.45, font_size=32):
+        if not (np.array_equal(edge, m.UP) or np.array_equal(edge, m.DOWN)):
+            raise ValueError("字幕仅支持 m.UP 或 m.DOWN")
+        self._layout = TeachingLayout(scene, margin=margin)
+        self._side = edge[1]
+        self.font_size = font_size
+
+    def replace(self, text):
+        """Place the new caption inside the safe margins before removing the old one."""
+        if isinstance(text, str) and text.strip():
+            text = m.Text(text, font_size=self.font_size)
+        if not _is_label(text):
+            raise ValueError("字幕须为非空文字或 GX 文字组")
+        screen = self._layout._screen
+        y = self._side * (screen.height - text.height) / 2
+        self._layout.zones["caption"] = _Zone(0, y, screen.width, screen.height)
+        return self._layout.replace("caption", text)

@@ -348,6 +348,7 @@ def test_pendulum_parameters_keep_one_clock(length, gravity):
         elapsed = min(t, 4)
         assert reading["physicalTime"] == elapsed
         values = reading["values"]
+        assert values["physical_time"] == {"value": elapsed, "unit": "s"}
         for i, metres in enumerate((1, length), 1):
             w = np.sqrt(gravity / metres)
             angle = np.pi / 15 * np.cos(elapsed * w)
@@ -356,6 +357,7 @@ def test_pendulum_parameters_keep_one_clock(length, gravity):
             assert values[f"angular_velocity_{i}"] == {"value": pytest.approx(speed), "unit": "rad/s"}
             assert values[f"period_{i}"]["value"] == pytest.approx(2 * np.pi / w)
             assert values[f"period_{i}"]["unit"] == "s"
+            assert values[f"first_zero_{i}"] == {"value": pytest.approx(np.pi / (2 * w)), "unit": "s"}
         assert values["period_2"]["value"] / values["period_1"]["value"] == pytest.approx(np.sqrt(length))
     # All four conditions share a 2 s observation. The longer rod spans 360 px at 720p.
     image = frame(lesson["PendulumCompare"], 2)
@@ -363,6 +365,28 @@ def test_pendulum_parameters_keep_one_clock(length, gravity):
     expected_x = 640 + 3.1 * 90 + 360 * np.sin(theta)
     bob = gold(image[545:590, 650:])
     assert np.where(bob)[1].mean() + 650 == pytest.approx(expected_x, abs=2)
+
+
+def test_pendulum_crossing_uses_unrounded_angles_and_an_unchanged_control():
+    def experiment(length):
+        with _bindings({"length_m": length, "gravity": 9.81}):
+            return runpy.run_path(str(SKILL / "scenes/pendulum_compare.py"))["measure"]
+
+    measure = experiment(4)
+    at_one = measure(1)["values"]
+    for length in (1, 9):
+        changed = experiment(length)(1)["values"]
+        for key in ("physical_time", "period_1", "angle_1", "angular_velocity_1", "first_zero_1"):
+            assert changed[key] == at_one[key]
+    crossing = np.pi / np.sqrt(9.81)
+    assert at_one["first_zero_2"]["value"] == pytest.approx(crossing)
+    assert at_one["angle_2"]["value"] > 0 and at_one["angular_velocity_2"]["value"] < 0
+    # The two display values both round to 0.000 rad, but the bob changes sides.
+    before = measure(crossing - 0.0001)["values"]
+    after = measure(crossing + 0.0001)["values"]
+    assert 0 < before["angle_2"]["value"] < 0.0005
+    assert -0.0005 < after["angle_2"]["value"] < 0
+    assert before["angular_velocity_2"]["value"] < 0 and after["angular_velocity_2"]["value"] < 0
 
 
 @pytest.mark.usefixtures("studio")

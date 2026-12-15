@@ -5,9 +5,9 @@ from contextvars import ContextVar
 import math
 import re
 
-from .layout import TeachingLayout
+from .layout import Caption, MeasurementLabel, TeachingLayout
 
-__all__ = ["TeachingLayout", "parameter"]
+__all__ = ["Caption", "MeasurementLabel", "TeachingLayout", "parameter"]
 
 _pending = ContextVar("lesson_parameters", default=None)
 

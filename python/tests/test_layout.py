@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 
 from dsh_kd1_anime import native
-from dsh_kd1_anime.teaching import TeachingLayout
+from dsh_kd1_anime.teaching import Caption, MeasurementLabel, TeachingLayout
 
 
 def test_equal_columns_do_not_distort_the_diagram():
@@ -72,6 +72,43 @@ def test_replace_leaves_author_references_and_failed_replacements_intact():
     np.testing.assert_allclose(axis.get_start(), m.LEFT)
 
 
+def test_caption_replaces_only_its_own_text_and_keeps_safe_margins():
+    scene = m.Scene()
+    title = Caption(scene, edge=m.UP, margin=0.6).replace("固定参照")
+    caption = Caption(scene, margin=0.65)
+    first = caption.replace("读数保留两位小数")
+    assert title.get_top()[1] == pytest.approx(m.config.frame_height / 2 - 0.6)
+    assert first.get_bottom()[1] == pytest.approx(-m.config.frame_height / 2 + 0.65)
+    with pytest.raises(ValueError, match="参照物"):
+        caption.replace(m.VGroup(title, m.Text("新说明")))
+    with pytest.raises(ValueError, match="可用"):
+        caption.replace("不可越过边距的长说明" * 5)
+    assert scene.mobjects == [title, first]
+    second = caption.replace("过零看未舍入的角度\n运动方向看角速度")
+    assert scene.mobjects == [title, second]
+    assert second.get_bottom()[1] == pytest.approx(first.get_bottom()[1])
+    assert second.get_top()[1] > first.get_top()[1]
+
+
+def test_measurement_updates_preserve_raw_value_center_and_unit_gap():
+    reading = {"value": -0.004, "unit": "rad/s"}
+    label = MeasurementLabel(lambda: reading).shift(2 * m.LEFT)
+    center = label.get_center()
+    assert label.number.get_value() < 0
+    for value, unit in [(-123.567, "rad/s"), (0.004, "rad/s"), (1, "1"), (-0.5, "rad·s⁻¹")]:
+        reading.update(value=value, unit=unit)
+        label.update()
+        assert label.number.get_value() == value
+        np.testing.assert_allclose(label.get_center(), center, atol=1e-8)
+        if unit == "1":
+            assert label.width == pytest.approx(label.number.width)
+        else:
+            assert label[1].text == unit
+            assert label[1].get_left()[0] > label.number.get_right()[0]
+    with pytest.raises(ValueError, match="有限"):
+        MeasurementLabel({"unit": "m/s", "reason": "经过时间为零"})
+
+
 def test_nondefault_camera_and_3d_world_geometry_are_not_relaid_out():
     scene = m.Scene()
     layout = TeachingLayout(scene)
@@ -89,6 +126,28 @@ def test_nondefault_camera_and_3d_world_geometry_are_not_relaid_out():
         layout.avoid(title, [m.Dot()])
 
 
+def test_tiny_negative_reading_rounds_only_its_visible_glyphs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "out").mkdir()
+    for key in ("pixel_width", "pixel_height", "frame_rate"):
+        monkeypatch.setattr(m.config, key, getattr(m.config, key))
+
+    class Rounded(m.Scene):
+        def construct(self):
+            for y, places, shown in ((1, 2, 0), (-1, 3, -0.004)):
+                label = MeasurementLabel({"value": -0.0041, "unit": "1"}, decimals=places)
+                expected = m.DecimalNumber(shown, num_decimal_places=places)
+                self.add(label.move_to(2 * m.LEFT + y * m.UP), expected.move_to(2 * m.RIGHT + y * m.UP))
+
+    native._take(Rounded, {"action": "frame", "at": 0, "preset": "draft"})
+    with Image.open("out/frame.png") as image:
+        ink = np.asarray(image.convert("L")) > 80
+    for y in (270, 450):
+        actual = ink[y - 30:y + 30, 370:550]
+        expected = ink[y - 30:y + 30, 730:910]
+        assert expected.any() and np.count_nonzero(actual != expected) < 0.02 * expected.sum()
+
+
 @pytest.mark.parametrize("preset, width, height", [("draft", 1280, 720), ("final", 1920, 1080)])
 def test_long_chinese_title_and_signed_units_render_inside_zones(tmp_path, monkeypatch, preset, width, height):
     monkeypatch.chdir(tmp_path)
@@ -99,9 +158,9 @@ def test_long_chinese_title_and_signed_units_render_inside_zones(tmp_path, monke
     class Readings(m.Scene):
         def construct(self):
             layout = TeachingLayout(self, preset="vertical")
-            layout.replace("title", m.Text("同一时刻比较两根单摆的瞬时角速度，注意方向与单位", font_size=34))
-            self.add(layout.align([m.MathTex(r"\omega_2="), m.DecimalNumber(-123.45),
-                                   m.MathTex(r"\mathrm{rad}\,\mathrm{s}^{-1}")], "top"))
+            Caption(self, edge=m.UP, font_size=34).replace("同一时刻比较两根单摆的瞬时角速度，注意方向与单位")
+            speed = MeasurementLabel({"value": -123.454, "unit": "rad·s⁻¹"})
+            self.add(layout.align([m.MathTex(r"\omega_2="), speed], "top"))
             self.add(layout.stack([m.MathTex(r"T_1^2=4\pi^2 L_1/g"),
                                    m.MathTex(r"T_2^2=4\pi^2 L_2/g")], "bottom", aligned_edge=m.LEFT))
 

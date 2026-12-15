@@ -77,11 +77,30 @@ export function pageReceipts(records: Receipt[], cursor?: unknown) {
   if (end === undefined) invalid('翻页位置已失效，请重新打开当前会话。')
   const indices = [...positions.values()].filter(i => i < end).sort((a,b) => b - a)
   const start = indices[23] ?? 0
-  return {
-    rows: records.filter((row, i) => row.action !== 'render' && row.action !== 'frame' ||
-      i >= start && i < end && positions.get(row.batchId) === i),
-    nextCursor: indices.length > 24 ? records[start]!.batchId : undefined,
+  const earlier: Receipt[] = []
+  const rows = records.filter((row, i) => {
+    if (row.action !== 'render' && row.action !== 'frame') return true
+    const position = positions.get(row.batchId)
+    if (position === undefined || position < start || position >= end) return false
+    if (position === i) return true
+    earlier.push(row)
+    return false
+  })
+  return { rows, earlier, nextCursor: indices.length > 24 ? records[start]!.batchId : undefined }
+}
+
+export async function listPage(cwd: string, records: Receipt[], errors: Record<string, string>, signal: AbortSignal, cursor?: unknown) {
+  const { rows, earlier, nextCursor } = pageReceipts(records, cursor)
+  // Validate cache hits too, even when the original call precedes this page's cursor.
+  const entries = await inventory(cwd, earlier.length ? earlier.concat(rows) : rows, errors, signal)
+  const callBatches: Record<string, string> = Object.create(null)
+  const items = []
+  for (const { item, earlierCalls } of entries.values()) {
+    items.push(item)
+    callBatches[item.callId] = item.batchId
+    if (earlierCalls) for (const call of earlierCalls) callBatches[call] = item.batchId
   }
+  return { items, callBatches, nextCursor }
 }
 
 export function registerLessons(ctx: Context, settings: PluginConfig, queue: RenderQueue, setup?: PythonSetup) {
@@ -132,18 +151,17 @@ export function registerLessons(ctx: Context, settings: PluginConfig, queue: Ren
     const errors = { ...events.unavailable }
     const list = op === 'list' || op === 'export'
     if (!list && !input.ref) unavailable()
-    const page = op === 'list' ? pageReceipts(events.records, input.cursor) : undefined
-    const entries = await inventory(cwd, page?.rows ?? events.records, errors, signal, list ? undefined : input.ref)
     if (op === 'list') {
+      const page = await listPage(cwd, events.records, errors, signal, input.cursor)
       const jobs: Record<string, string> = Object.create(null)
       for (const [call, id] of events.jobs) {
         try { jobs[call] = ctx.get('jobs')?.get(id as JobId, agent.id).status ?? 'unknown' }
         catch { jobs[call] = 'unknown' }
       }
       await check(signal)
-      const items = [...entries.values()].map(entry => entry.item)
-      return json({ items, nextCursor: page?.nextCursor, jobs, unavailable: errors, workspaceId, canExecute, canWrite } satisfies Shelf)
+      return json({ ...page, jobs, unavailable: errors, workspaceId, canExecute, canWrite } satisfies Shelf)
     }
+    const entries = await inventory(cwd, events.records, errors, signal, list ? undefined : input.ref)
     if (op === 'export') {
       if (!Array.isArray(input.items) || input.items.length > 12) invalid('课程长度无效。')
       const items = input.items.map((claim: Reference & { step: string; version: number; reviewedAt: number; reviewedSha256: string }) => {

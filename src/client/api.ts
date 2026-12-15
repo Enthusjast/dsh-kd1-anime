@@ -35,16 +35,37 @@ export async function request<T>(args: object, signal: AbortSignal, mime?: strin
 }
 
 interface State { shelf?: Shelf; error?: string; initial?: string; nonce: number }
+type Access = Pick<Shelf, 'workspaceId' | 'canExecute' | 'canWrite'>
 const stores = new Map<string, SessionView>()
+const accessChanged = '会话权限已变化 / Access changed'
+const sameAccess = (a: Access, b: Access) => a.workspaceId === b.workspaceId && a.canExecute === b.canExecute && a.canWrite === b.canWrite
 
-// One subscriber per mounted card, one network request and permission lease per session.
+// Call IDs are opaque, including names such as __proto__ and constructor.
+function calls(first: Record<string, string>, second?: Record<string, string>): Record<string, string> {
+  return Object.assign(Object.create(null), first, second)
+}
+
+// Keep an older, open player mounted only until its page has been checked again.
+function partial(shelf: Shelf, previous: Shelf | undefined, loaded: Set<string>): Shelf {
+  if (!previous) return shelf
+  const older = previous.items.filter(item => !loaded.has(item.batchId) && !shelf.unavailable[item.callId])
+  if (!older.length) return shelf
+  const retained = new Set(older.map(item => item.batchId))
+  const callBatches = calls(shelf.callBatches)
+  for (const [id, batch] of Object.entries(previous.callBatches)) {
+    if (retained.has(batch) && !shelf.unavailable[id]) callBatches[id] ??= batch
+  }
+  return { ...shelf, items: older.concat(shelf.items), callBatches }
+}
+
+// One subscriber per mounted card, one list chain and permission lease per session.
 export class SessionView {
   private state: State = { nonce: 0 }
-  private version = 0
   private controller = new AbortController()
   private listeners = new Set<() => void>()
   private poll?: number
-  private pending = false
+  private checking = false
+  private pending?: AbortController
   private dirty = false
   readonly seen = new Set<number>()
   constructor(readonly id: string) {}
@@ -70,56 +91,86 @@ export class SessionView {
   open = (item: Lesson) => this.update({ ...this.state, initial: item.batchId })
   private verify = () => {
     const { shelf } = this.state
-    if (!shelf || document.hidden || this.pending) return
-    if (Object.values(shelf.jobs).some(s => s === 'running' || s === 'stopping')) return this.refresh()
+    if (!shelf || document.hidden || this.checking) return
+    if (!this.pending && Object.values(shelf.jobs).some(s => s === 'running' || s === 'stopping')) return this.refresh()
+    // A slow history page must not suspend permission checks on already visible media.
     const { signal } = this.controller
-    void request<Pick<Shelf, 'workspaceId' | 'canExecute' | 'canWrite'>>({ sessionId: this.id, op: 'permission' }, signal)
-      .then(info => {
-        if (signal.aborted || shelf !== this.state.shelf) return
-        if (info.workspaceId !== shelf.workspaceId || info.canExecute !== shelf.canExecute || info.canWrite !== shelf.canWrite) {
-          this.clear(); this.refresh()
-        }
-      }).catch(() => { if (!signal.aborted) this.clear('会话连接或访问权限已失效 / Session unavailable') })
+    this.checking = true
+    void request<Access>({ sessionId: this.id, op: 'permission' }, signal).then(info => {
+      if (!signal.aborted && !sameAccess(info, shelf)) { this.clear(); this.refresh() }
+    }).catch(() => {
+      if (!signal.aborted) this.clear('会话连接或访问权限已失效 / Session unavailable')
+    }).finally(() => { if (!signal.aborted) this.checking = false })
   }
   result(seq: number) {
     if (this.seen.has(seq)) return
     this.seen.add(seq)
-    if (this.state.shelf) this.refresh()
+    this.refresh()
   }
   refresh = () => {
     if (this.pending) { this.dirty = true; return }
-    this.pending = true
-    const { signal } = this.controller
-    void this.pages(signal).then(shelf => {
+    this.pending = new AbortController()
+    const { signal } = this.pending
+    // The first subscription and the history effects in the same commit share one read.
+    queueMicrotask(() => {
       if (signal.aborted) return
-      const old = this.state.shelf
-      if (old && (old.workspaceId !== shelf.workspaceId || old.canExecute !== shelf.canExecute || old.canWrite !== shelf.canWrite)) this.clear()
-      this.update({ ...this.state, shelf, error: undefined })
-    }).catch(error => { if (!signal.aborted) this.clear(error.message) }).finally(() => {
-      if (signal.aborted) return
-      this.pending = false
-      if (this.dirty) { this.dirty = false; this.refresh() }
+      this.dirty = false
+      void this.pages(signal).catch(error => {
+        if (!signal.aborted) this.clear(error.message)
+      }).finally(() => {
+        if (signal.aborted) return
+        this.pending = undefined
+        if (this.dirty) this.refresh()
+      })
     })
   }
   private async pages(signal: AbortSignal) {
-    const shelf = await request<Shelf>({ op: 'list', sessionId: this.id }, signal)
-    let cursor = shelf.nextCursor
-    while (cursor) {
-      const page = await request<Shelf>({op:'list', sessionId:this.id, workspaceId:shelf.workspaceId, cursor}, signal)
-      if (page.canWrite !== shelf.canWrite || page.canExecute !== shelf.canExecute || page.workspaceId !== shelf.workspaceId) {
-        throw new Error('会话权限已变化 / Access changed')
+    const first = await request<Shelf>({ op: 'list', sessionId: this.id }, signal)
+    if (signal.aborted) return
+    const prior = this.state.shelf
+    const previous = prior && sameAccess(prior, first) ? prior : undefined
+    // A new lease invalidates media, not the authorized list request that returned it.
+    if (prior && !previous) this.state = this.release()
+    let shelf: Shelf = { ...first, jobs: calls(first.jobs), unavailable: calls(first.unavailable), callBatches: calls(first.callBatches) }
+    const loaded = shelf.nextCursor && new Set(shelf.items.map(item => item.batchId))
+    while (loaded && shelf.nextCursor) {
+      this.update({ ...this.state, shelf: partial(shelf, previous, loaded), error: undefined })
+      if (signal.aborted) return
+      let page: Shelf
+      try {
+        page = await request<Shelf>({ op: 'list', sessionId: this.id, workspaceId: shelf.workspaceId, cursor: shelf.nextCursor }, signal)
+      } catch (error) {
+        if (signal.aborted) return
+        const info = await request<Access>({ sessionId: this.id, op: 'permission' }, signal)
+        if (signal.aborted) return
+        if (!sameAccess(info, shelf)) throw new Error(accessChanged)
+        // Drop anything borrowed from the old snapshot, even when the lease is still valid.
+        this.update({ ...this.state, shelf, error: (error as Error).message })
+        return
       }
-      shelf.items.unshift(...page.items)
-      Object.assign(shelf.unavailable, page.unavailable)
-      cursor = page.nextCursor
+      if (signal.aborted) return
+      if (!sameAccess(page, shelf)) throw new Error(accessChanged)
+      const older = page.items.filter(item => !loaded.has(item.batchId))
+      for (const item of older) loaded.add(item.batchId)
+      shelf = { ...page, items: older.concat(shelf.items), callBatches: calls(page.callBatches, shelf.callBatches),
+        jobs: calls(shelf.jobs, page.jobs), unavailable: calls(shelf.unavailable, page.unavailable) }
     }
-    return shelf
+    // The job can finish between the server's receipt snapshot and its status lookup.
+    if (Object.entries(shelf.jobs).some(([id, status]) => status === 'completed' && previous?.jobs[id] !== status &&
+      !shelf.callBatches[id] && !shelf.unavailable[id])) this.dirty = true
+    this.update({ ...this.state, shelf, error: undefined })
   }
-  clear(error?: string) {
+  private release() {
     this.controller.abort()
     this.controller = new AbortController()
-    this.pending = this.dirty = false
-    this.update({ nonce: ++this.version, error })
+    this.checking = false
+    return { nonce: this.state.nonce + 1 }
+  }
+  clear(error?: string) {
+    this.pending?.abort()
+    this.pending = undefined
+    this.dirty = false
+    this.update({ ...this.release(), error })
   }
   stop() {
     if (stores.get(this.id) === this) stores.delete(this.id)
@@ -133,7 +184,8 @@ export class SessionView {
     const send = <T>(op: string, signal: AbortSignal, fields: object, mime?: string) =>
       request<T>({ op, sessionId: this.id, workspaceId: shelf.workspaceId, ...fields }, AbortSignal.any([signal, lifetime]), mime)
     return {
-      sessionId: this.id, canExecute: shelf.canExecute, canWrite: shelf.canWrite, refresh: this.refresh, openLab,
+      sessionId: this.id, canExecute: shelf.canExecute, canWrite: shelf.canWrite, openLab,
+      refresh: () => { if (!lifetime.aborted) this.refresh() },
       media: (item, kind, sha256, signal) => send('media', signal, { ref: reference(item), kind, sha256 }, kind === 'video' ? 'video/mp4' : 'image/png'),
       preview: (item, values, at, slot, signal) => send('preview', signal, { ref: reference(item), values, at, slot }),
       selected: (item, signal) => send('selected', signal, { ref: reference(item) }),

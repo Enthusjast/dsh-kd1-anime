@@ -13,7 +13,7 @@ export function unavailable(): never {
   throw new Failure('unavailable', '当前会话无此结果，或其来源、检查批次、媒体摘要已改变。')
 }
 
-export interface Entry { item: Lesson; snap: Snapshot; results: Batch[]; batch: Batch }
+export interface Entry { item: Lesson; snap: Snapshot; results: Batch[]; batch: Batch; earlierCalls?: string[] }
 
 async function load(cwd: string, ref: Receipt) {
   parseCall({ action: 'describe', experimentId: ref.experimentId, revision: ref.revision, batchId: ref.batchId })
@@ -41,17 +41,31 @@ export async function inventory(cwd: string, events: Receipt[], unavailableCalls
     if (r.action !== 'frame' && r.action !== 'render') continue
     if (target && target.batchId !== r.batchId) continue
     try {
+      const existing = items.get(r.batchId)
+      if (existing && (existing.item.experimentId !== r.experimentId || existing.item.revision !== r.revision)) unavailable()
       const key = `${r.experimentId}/${r.revision}`
       let loaded = cache.get(key)
       if (!loaded) { loaded = await load(cwd, r); cache.set(key, loaded) }
       const { snap, results, controls } = loaded
-      const batch = results.find(b => b.id === r.batchId)
+      const batch = existing?.batch ?? results.find(b => b.id === r.batchId)
       const kind = r.action === 'render' ? 'video' : 'frame'
       const artifact = batch?.artifacts.find(a => a.kind === kind)
       if (!batch || !artifact || !r.inspectionId || batch.action !== r.action || r.sourceHash !== snap.meta.sha256 ||
           r.instanceId !== batch.options.instanceId || r.inspectionId !== batch.options.inspectionId || artifact.sha256 !== r.mediaHash) unavailable()
       const poster = batch.artifacts.find(a => a.kind === 'poster')?.sha256
-      if (r.posterHash && r.posterHash !== poster) unavailable()
+      if (r.posterHash !== undefined && r.posterHash !== poster) unavailable()
+      if (r.videoBatchId !== undefined && r.videoBatchId !== batch.options.videoBatchId) unavailable()
+      if (existing) {
+        if (!target) {
+          existing.earlierCalls ??= []
+          existing.earlierCalls.push(existing.item.callId)
+          // Keep the position of the latest valid receipt without rebuilding the card.
+          items.delete(batch.id)
+          items.set(batch.id, existing)
+        }
+        existing.item.callId = r.callId
+        continue
+      }
       const matches = (b: Batch) => b.options.inspectionId === r.inspectionId && b.options.instanceId === r.instanceId &&
         b.report.duration === batch.report.duration
       const inspection = results.find(b => b.action === 'inspect' && b.id === r.inspectionId)
@@ -111,12 +125,12 @@ export async function confirmed(cwd: string, item: Lesson) {
   const hint = item.selectionPending
   if (!hint) unavailable()
   parseCall({ action: 'notes', experimentId: item.experimentId, step: hint.step, expectedVersion: hint.version })
-  const { selection: chosen, result } = await selected(join(cwd, 'kd1-experiments', item.experimentId), item.experimentId, hint.step)
-  if (chosen.version !== hint.version || chosen.batchId !== item.batchId || chosen.instanceId !== item.instanceId ||
+  const { selection: chosen, result, snap } = await selected(join(cwd, 'kd1-experiments', item.experimentId), item.experimentId, hint.step)
+  if (snap.meta.sha256 !== item.sourceHash || chosen.version !== hint.version || chosen.batchId !== item.batchId || chosen.instanceId !== item.instanceId ||
       chosen.revision !== item.revision || chosen.inspectionId !== item.inspectionId ||
       !result.artifacts.some(a => a.kind === item.kind && a.sha256 === item.sha256)) unavailable()
-  const { step, version, question, observation, limitations, reviewedAt, reviewedSha256 } = chosen
-  return { ...item, selection: { step, version, question, observation, limitations, reviewedAt, reviewedSha256 },
+  const { step, version, question, explanation, reasoning, observation, limitations, reviewedAt, reviewedSha256 } = chosen
+  return { ...item, selection: { step, version, question, explanation, reasoning, observation, limitations, reviewedAt, reviewedSha256 },
     chapters: chosen.chapters ? validateChapters(chosen.chapters, item.duration) : item.chapters }
 }
 

@@ -1,5 +1,6 @@
 import { Component, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Lesson } from '../lesson.js'
+import { verifiedFor } from './lab/state.js'
 import { clearSessions, Language, request, useShelf, useText, type LessonAPI } from './api.js'
 import { Player } from './player/index.js'
 import { Lab } from './lab/index.js'
@@ -60,28 +61,36 @@ function Source({ item, api }: {item: Lesson; api: LessonAPI}) {
 
 function Card({ item, api, auto }: {item: Lesson; api: LessonAPI; auto: boolean}) {
   const t = useText()
-  const [confirmed, set] = useState<{base: Lesson; value: Lesson}>()
+  const [confirmed, set] = useState<Lesson>()
   const [error, setError] = useState('')
   const [checking, check] = useState(false)
   useEffect(() => {
     if (!item.selectionPending || !checking) return
     const control = new AbortController()
-    void api.selected(item, control.signal).then(value => { set({base: item, value}); setError('') }, e => {
-      if (!control.signal.aborted) setError(e.message)
+    void api.selected(item, control.signal).then(value => {
+      if (!control.signal.aborted) { set(value); setError('') }
+    }, e => {
+      if (!control.signal.aborted) { set(undefined); setError(e.message) }
     }).finally(() => { if (!control.signal.aborted) check(false) })
     return () => control.abort()
   }, [api, checking, item])
-  const current = confirmed?.base === item ? confirmed.value : item
+  const current = confirmed && verifiedFor(confirmed, item) ? confirmed : item
   const choice = current.selection
   return <article data-kd1-result={item.batchId} className="kd1-card">
     <header><strong>{choice?.question || item.sceneClass}</strong><span>R{item.revision} · {choice ? `${choice.step} · v${choice.version}` : t('可预览', 'Preview')}</span></header>
     {item.warning && <p role="alert">{item.warning}</p>}
     <Player item={current} api={api} auto={auto} />
     {choice && <p>{choice.observation} <small>{choice.reviewedAt} s · {choice.limitations}</small></p>}
+    {(choice?.explanation || choice?.reasoning) && <details>
+      <summary>{t('为什么', 'Why')}</summary>
+      {choice.explanation && <p>{choice.explanation}</p>}
+      {choice.reasoning && <p>{choice.reasoning}</p>}
+    </details>}
     <footer>
       {Object.entries(item.parameters).map(([k,v]) => {const info = item.controls.find(c => c.name === k);return <span key={k}>{info?.label ?? k} {v} {info?.unit}</span>})}
       {api.openLab && <button type="button" onClick={() => api.openLab!(item)}>{t('打开实验室', 'Open lab')}</button>}
-      {item.selectionPending && !choice && <button type="button" disabled={checking} onClick={() => check(true)}>{checking ? t('正在核验…', 'Checking…') : t('核验选择', 'Verify selection')}</button>}
+      {item.selectionPending && <button type="button" disabled={checking} onClick={() => check(true)}>{checking ? t('正在核验…', 'Checking…') :
+        choice ? t('重新核验', 'Verify again') : t('核验选择', 'Verify selection')}</button>}
     </footer>
     {error && <div role="alert">{error}</div>}
     <Source item={item} api={api} />
@@ -102,7 +111,11 @@ function Tool({block, callId, phase, inspect}: Props) {
   </div>
 }
 
-interface TailProps {sessionId: string; seq: number; openFile: (path: string) => void; turn: {data: {get(key: string): ResultRow[] | undefined}}}
+interface DeliveryProps {
+  sessionId: string
+  openFile: (path: string) => void
+  node: { anchorSeq: number; data: { rows: ResultRow[]; refreshSeq: number } }
+}
 function Result({item, shelf, api, auto}: {item: Lesson; shelf: Lesson[]; api: LessonAPI; auto: boolean}) {
   const t = useText()
   const [expanded, expand] = useState<boolean>()
@@ -118,21 +131,29 @@ function Result({item, shelf, api, auto}: {item: Lesson; shelf: Lesson[]; api: L
 }
 
 const mounted = Date.now()
-function Delivery({sessionId, seq, rows, openFile, lab}: Omit<TailProps, 'turn'> & {rows: ResultRow[]; lab?: () => void}) {
+function Delivery({sessionId, node, openFile, lab}: DeliveryProps & { lab?: () => void }) {
   const t = useText()
-  const { shelf, view, error, nonce } = useShelf(sessionId, seq)
+  const { rows, refreshSeq } = node.data
+  const { shelf, view, error, nonce } = useShelf(sessionId, refreshSeq)
   const api = useMemo(() => shelf && view.api(shelf, lab && (item => { view.open(item); lab() })), [shelf, view, lab])
-  const primary = rows.findLast(row => shelf?.items.some(i => i.callId === row.callId && i.kind === 'video'))
+  const primary = rows.find(row => row.video)
   if (!shelf || !api) return <div className="kd1" role="status">{error || t('正在读取作品…','Loading results…')}
     {error && <button type="button" onClick={view.refresh}>{t('重新读取','Reload')}</button>}</div>
-  return <div className="kd1" data-kd1-turn={seq}>
+  const rendered = new Set<string>()
+  return <div className="kd1" data-kd1-turn={node.anchorSeq}>
+    {error && <div role="alert">{error} <button type="button" onClick={view.refresh}>{t('重试', 'Retry')}</button></div>}
     {rows.map(row => {
       const {callId} = row
-      const item = shelf.items.find(i => i.callId === callId)
+      const batch = shelf.callBatches[callId]
+      const item = batch && (row.jobId || row.batchId === batch) ? shelf.items.find(i => i.batchId === batch) : undefined
       const state = shelf.jobs[callId]
       if (row.note) return <button key={callId} type="button" onClick={() => openFile(row.note!)}>{t('打开学习笔记','Open notes')}</button>
-      if (item) return <Result key={`${nonce}:${item.batchId}`} item={item} api={api} shelf={shelf.items}
-        auto={primary === row && row.time >= mounted && item.createdAt >= mounted} />
+      if (item) {
+        if (rendered.has(item.batchId)) return null
+        rendered.add(item.batchId)
+        return <Result key={`${nonce}:${item.batchId}`} item={item} api={api} shelf={shelf.items}
+          auto={primary === row && !row.cached && row.time >= mounted && item.createdAt >= (row.jobId ? row.time : mounted)} />
+      }
       const failure = shelf.unavailable[callId]
       if (!failure && !row.jobId) return null
       return <div key={callId} role="status">{failure || (state === 'killed' ? t('已取消', 'Cancelled') : state === 'failed' ? t('渲染失败', 'Render failed') :
@@ -195,12 +216,9 @@ export function apply(ctx: Host) {
   ctx.effect(() => ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({name: 'tool.call.toolview', key: 'kd1_scene'},
     (p: Props) => <Shell inspect={p.inspect}><Tool {...p} /></Shell>)))
   ctx.inject(['uiConversation'], scope => {
-    scope.uiConversation.events.register(turnResults)
-    scope.effect(() => scope.slots.inject('conversation.chat.turnTail', () => scope.slots.register({name: 'conversation.chat.turnTail', id: name},
-      (p: TailProps) => {
-        const rows = p.turn.data.get(kind)
-        return rows?.length ? <Shell><Delivery sessionId={p.sessionId} seq={p.seq} openFile={p.openFile} rows={rows} lab={open} /></Shell> : null
-      })))
+    scope.effect(() => scope.uiConversation.events.register(turnResults))
+    scope.effect(() => scope.slots.inject('conversation.chat.node', () => scope.slots.register({name: 'conversation.chat.node', key: kind},
+      (p: DeliveryProps) => <Shell><Delivery {...p} lab={open} /></Shell>)))
   })
   ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({name: 'plugins.bundle.config', key: name},
     () => <Shell><Settings /></Shell>)))

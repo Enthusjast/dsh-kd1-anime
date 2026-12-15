@@ -3,11 +3,15 @@ import { mkdir, mkdtemp, readdir, rm, truncate, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
+import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import { unzipSync } from 'fflate'
 import { expect, it, onTestFinished } from 'vitest'
 import { validateChapters, webVTT } from '../src/chapters.js'
 import type { Lesson } from '../src/lesson.js'
+import { receipts, type Receipt } from '../src/media/events.js'
 import { exportLessons } from '../src/media/export.js'
+import { listPage } from '../src/media/routes.js'
+import { confirmed } from '../src/media/shelf.js'
 import { digest } from '../src/results/media.js'
 import type { Selection } from '../src/scenes/protocol.js'
 import { saveLesson } from '../src/scenes/selection.js'
@@ -96,6 +100,64 @@ async function course() {
     actualTime: 0, selection: { ...claim, step: 'angle' } }
   return { cwd, dir, code, video, image, select, check, claim }
 }
+
+function receipt(item: Lesson, callId: string): Receipt {
+  const { experimentId, revision, inspectionId, batchId, instanceId, sourceHash, sha256 } = item
+  return { workspaceId: 'current', callId, experimentId, revision, inspectionId, batchId, instanceId, sourceHash,
+    action: item.kind === 'video' ? 'render' : 'frame', mediaHash: sha256 }
+}
+
+it('maps all authorized cache hits but not stale aliases, other workspaces or merged child frames', async () => {
+  const { cwd, video, image } = await course()
+  const original = receipt(video, 'original')
+  const child = { ...receipt(image, 'child'), videoBatchId: video.batchId }
+  const stale = [
+    { workspaceId: 'previous' }, { experimentId: sceneId('old.py', 'Lesson') }, { revision: 2 },
+    { sourceHash: digest('old') }, { mediaHash: digest('other') }, { instanceId: digest('instance') },
+    { inspectionId: image.batchId }, { action: 'frame' }, { posterHash: digest('wrong poster') },
+    { action: 'measure' }, { videoBatchId: image.batchId },
+  ].map((patch, i) => ({ ...original, callId: `stale-${i}`, ...patch }))
+  const events = [original, ...stale, child, receipt(video, 'cached')].map(data =>
+    ({ type: 'plugin:dsh-kd1-anime/result', data, ignorable: true } as SessionEvent))
+  const { records, unavailable } = receipts(events, 'current')
+  const page = await listPage(cwd, records, unavailable, signal)
+  expect(page.callBatches).toEqual({ original: video.batchId, cached: video.batchId })
+  expect(page.items).toMatchObject([{ callId: 'cached', batchId: video.batchId, frames: [{ batchId: image.batchId }] }])
+  const chosen = { ...child, action: 'select', callId: 'choose', step: 'angle', version: 1 }
+  const selected = await listPage(cwd, [...records, chosen, { ...original, callId: 'stale-last', mediaHash: digest('other') }], {}, signal)
+  expect(selected.callBatches).toEqual({ ...page.callBatches, child: image.batchId })
+  expect(selected.items.find(item => item.batchId === image.batchId)?.selectionPending).toEqual({ step: 'angle', version: 1 })
+})
+
+it('indexes a repeated batch only on its newest page, including hits older than the cursor', async () => {
+  const { cwd, video } = await course()
+  const original = receipt(video, 'first')
+  const records = [original, ...Array.from({ length: 24 }, (_, i) => ({ ...original, callId: `missing-${i}`, batchId: randomUUID() })),
+    receipt(video, 'again')]
+  const page = await listPage(cwd, records, {}, signal)
+  expect(page.callBatches).toEqual({ first: video.batchId, again: video.batchId })
+  expect(page.nextCursor).toBe(records[2]!.batchId)
+  const older = await listPage(cwd, records, {}, signal, page.nextCursor)
+  expect(older.callBatches).toEqual({})
+})
+
+it('returns teaching text only after rechecking the selected version and its original evidence', async () => {
+  const { cwd, video, select, check } = await course()
+  const media = receipt(video, 'media')
+  const choice = { ...media, action: 'select', callId: 'choose', step: select.step, version: 1 }
+  const page = await listPage(cwd, [media, choice], {}, signal)
+  const item = page.items[0]!
+  expect(item.selectionPending).toEqual({ step: select.step, version: 1 })
+  expect(page.callBatches).toEqual({ media: video.batchId })
+  expect(JSON.stringify(page)).not.toMatch(/explanation|reasoning|保持初始角|初速度为零/)
+  const verified = await confirmed(cwd, item)
+  expect(verified.selection).toMatchObject({ explanation: select.explanation, reasoning: select.reasoning })
+  expect(verified.chapters).toEqual(select.chapters)
+  expect(item.selection).toBeUndefined()
+  await expect(confirmed(cwd, { ...item, sourceHash: digest('stale') })).rejects.toMatchObject({ code: 'unavailable' })
+  await saveLesson(cwd, { ...select, expectedVersion: 1, reasoning: '更新的推导。' }, check)
+  await expect(confirmed(cwd, item)).rejects.toMatchObject({ code: 'unavailable' })
+})
 
 it('packages only verified annotations and relative files in chosen order, with media and snapshot opt-ins', async () => {
   const { cwd, code, video, image } = await course()

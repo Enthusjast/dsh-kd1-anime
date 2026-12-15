@@ -31,7 +31,7 @@ export interface Lesson extends Reference {
   frames: { batchId: string; actualTime: number; sha256: string }[]
   readings: Reading[]
   chapters: Chapter[]
-  selection?: { step: string; version: number; question: string; observation: string; limitations: string; reviewedAt: number; reviewedSha256: string }
+  selection?: { step: string; version: number; question: string; explanation?: string; reasoning?: string; observation: string; limitations: string; reviewedAt: number; reviewedSha256: string }
   selectionPending?: { step: string; version: number }
   layout: string
   diagnostics: string[]
@@ -39,6 +39,7 @@ export interface Lesson extends Reference {
 }
 export interface Shelf {
   items: Lesson[]
+  callBatches: Record<string, string>
   nextCursor?: string
   jobs: Record<string, string>
   unavailable: Record<string, string>

@@ -42,7 +42,8 @@ class LongRender(m.Scene):
       if (!data.startsWith(marker)) continue
       const name = data.slice(marker.length)
       assert.match(name, /^kd1\.[a-f0-9]{32}$/i)
-      const profile = join(process.env.LOCALAPPDATA, 'Packages', name)
+      // Windows creates the profile under the account's real known folder even if the test redirects LOCALAPPDATA.
+      const profile = join(process.env.KD1_TEST_LOCALAPPDATA ?? process.env.LOCALAPPDATA, 'Packages', name)
       await access(profile)
       return profile
     }

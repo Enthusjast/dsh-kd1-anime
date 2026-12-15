@@ -16,7 +16,7 @@ const done = (callId: string, meta: object, isError = false) => event('tool/resu
 describe('session-owned lesson receipts', () => {
   it('replays a delivery once per turn and never renders diagnostic or foreign results as media', () => {
     const head = { type: 'turn/start', seq: 0, time: 1, data: { turn: 1, callId: '' } }
-    let state = turnResults.start({}, { event: head })
+    let state = turnResults.start()
     for (const [callId, action, name] of [['inspect', 'inspect', 'kd1_scene'], ['render', 'render', 'kd1_scene'],
       ['duplicate', 'render', 'kd1_scene'], ['alien', 'frame', 'write']] as const) {
       const data = { turn: 1, name, callId }
@@ -26,6 +26,33 @@ describe('session-owned lesson receipts', () => {
       for (let i = 0; i < 2; i++) state = turnResults.update({state}, { event: result })
     }
     expect(state.rows.map(r => r.callId)).toEqual(['render'])
+  })
+  it('publishes an open turn once, pins the first video and refreshes only for its own results', () => {
+    let state = turnResults.start()
+    const location = { kind: 'turn', turn: { turn: 2 } }
+    const node = () => turnResults.buildViewNode({ key: 'clip', id: '2', start: { location }, matches: [], state })
+    function append(seq: number, meta: object, isError = false) {
+      const data = { callId: String(seq), turn: 2, name: 'kd1_scene' }
+      const call = { data, type: 'tool/call', time: seq, seq: seq - 1 }
+      state = turnResults.update({ state }, { event: call })
+      const event = { ...call, seq, type: 'tool/result', data: { ...data, message: { source: data, isError }, meta } }
+      expect(turnResults.publication({ event })).toBe('immediate')
+      state = turnResults.update({ state }, { event })
+    }
+    append(2, { action: 'inspect' })
+    expect(node()).toBeNull()
+    append(4, { action: 'render', batchId: 'a' })
+    const first = node()!
+    expect(first).toMatchObject({ location, key: 'clip', groupTree: 'turn', anchorSeq: 4, data: { refreshSeq: 4 } })
+    append(6, { action: 'render', batchId: 'b' }, true)
+    append(8, { action: 'measure' })
+    expect(node()!.data).toEqual({ rows: first.data.rows, refreshSeq: 8 })
+    append(10, { jobId: 'job' })
+    append(12, { action: 'render', batchId: 'c' })
+    append(14, { action: 'select', batchId: 'c' })
+    expect(node()).toMatchObject({ key: first.key, anchorSeq: 4, visibility: 'visible', data: { refreshSeq: 14 } })
+    expect(node()!.data.rows.map(r => r.batchId || r.jobId)).toEqual(['a', 'job', 'c'])
+    expect(first.data.rows.map(r => r.batchId)).toEqual(['a'])
   })
   it('pages session references across new deliveries without dropping the oldest selection', () => {
     const records = Array.from({length: 26}, (_, i) => ({...ref, workspaceId:'A', callId:`call${i}`, action:'render', batchId:String(i)}))
@@ -39,7 +66,7 @@ describe('session-owned lesson receipts', () => {
   })
   it('rejects unrelated note paths and deduplicates a real relative notes link', () => {
     const head = { type:'turn/start', seq:1, time:1, data:{turn:1,callId:'notes'} }
-    let state = turnResults.start({}, {event:head})
+    let state = turnResults.start()
     state = turnResults.update({state},{event:{...head,type:'tool/call'}})
     for (const path of ['../../private', 'kd1-lessons/a/notes-v1-07f45709-4c4c-40cf-8441-c44a10618866/notes.md']) {
       state = turnResults.update({state},{event:{...head,type:'tool/result',data:{...head.data,meta:{action:'notes'},

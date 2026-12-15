@@ -155,6 +155,7 @@ export function registerScene(ctx: Context, settings: PluginConfig, queue: Rende
           const field = value[key]
           if (typeof field === 'string' || typeof field === 'number') meta[key] = field
         }
+        if ('cached' in value && value.cached) meta.cached = 1
         return { ...meta, ...hashes(value) }
       },
     },

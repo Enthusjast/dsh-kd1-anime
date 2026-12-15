@@ -31,6 +31,30 @@ it('respects cancellation for both capability and generation', async () => {
 
 const local = await narrationAvailable(signal) && await isolationAvailable(python)
 describe.skipIf(!local)('installed local voice and real sandbox', () => {
+  it('narrates native B frames followed by an extended final hold without changing pixels or ticks', async () => {
+    const source = execFileSync(python, ['-I', '-B', '-c', `
+import av,sys,tempfile,manimgx as m
+from pathlib import Path
+class Motion(m.Scene):
+    def construct(self):
+        dot = m.Dot().shift(m.LEFT)
+        self.add(dot)
+        self.play(dot.animate.shift(m.RIGHT*2),run_time=4)
+        self.wait(.5)
+m.config.pixel_width,m.config.pixel_height,m.config.frame_rate = 1280,720,30
+with tempfile.TemporaryDirectory() as folder:
+    path = Path(folder)/'hold.mp4'
+    Motion().render(str(path))
+    with av.open(str(path)) as movie:
+        assert any(p.pts is not None and p.pts < p.dts for p in movie.demux(video=0))
+    sys.stdout.buffer.write(path.read_bytes())`])
+    const bytes = await narrate(python, source, [{ ...cue, end: 2 }], signal)
+    const pictures = (input: Buffer) => execFileSync(python, ['-I', '-B', '-c', `
+import io,sys,av,hashlib
+with av.open(io.BytesIO(sys.stdin.buffer.read())) as movie:
+    print([(f.pts*f.time_base, f.duration*f.time_base, hashlib.sha256(f.to_ndarray()).hexdigest()) for f in movie.decode(video=0)])`], {input}).toString()
+    expect(pictures(bytes)).toEqual(pictures(source))
+  }, 30000)
   it('muxes and independently verifies AAC while leaving a silent hold reusable', async () => {
     const source = execFileSync(python, ['-I', '-B', '-c', `
 import av, io, sys, numpy as np

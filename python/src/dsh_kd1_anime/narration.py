@@ -105,6 +105,27 @@ def _soundtrack(intervals, samples):
     return track
 
 
+def _packets(source, stream, target, transcode):
+    if not transcode:
+        for packet in source.demux(stream):
+            if packet.size:
+                packet.stream = target
+                yield packet
+        return
+    # A held GX picture can precede B pictures in decode order. Its long DTS
+    # interval then puts the following packets' DTS after their PTS. Rebuild
+    # just the voiced copy, in presentation order and without lossy conversion.
+    for frame in source.decode(stream):
+        duration = frame.duration
+        for packet in target.encode(frame):
+            if packet.pts != frame.pts:
+                raise ValueError('Unexpected frame reordering')
+            packet.duration = duration
+            yield packet
+    if target.encode(None):
+        raise ValueError('Unexpected encoder delay')
+
+
 def mux(request):
     """Only the existing native launcher mounts these three fixed media files."""
     import av
@@ -128,17 +149,22 @@ def mux(request):
             return track
         options = {"movie_timescale": str(RATE), "video_track_timescale": str(video.time_base.denominator)}
         with av.open("out/video.mp4", mode="w", format="mp4", options=options) as output:
-            target = output.add_stream_from_template(video)
+            transcode = codec.has_b_frames and video.frames < ticks
+            if transcode:
+                target = output.add_stream('libx264', rate=FPS)
+                target.width, target.height = codec.width, codec.height
+                target.pix_fmt = codec.pix_fmt
+                target.codec_context.time_base = video.time_base
+                target.codec_context.thread_count = 2
+                target.codec_context.options = {'preset': 'veryfast', 'tune': 'zerolatency', 'crf': '0', 'bf': '0'}
+            else:
+                target = output.add_stream_from_template(video)
             audio = output.add_stream("aac", rate=RATE)
             audio.codec_context.layout = "mono"
             audio.codec_context.bit_rate = 96000
-            # Preserve GX's variable-length holds, DTS, PTS and original H.264 payloads.
             position = 0
-            for packet in source.demux(video):
-                if not packet.size:
-                    continue
+            for packet in _packets(source, video, target, transcode):
                 through = (packet.pts + packet.duration) * packet.time_base * RATE
-                packet.stream = target
                 output.mux(packet)
                 while position < samples and position < through:
                     chunk = av.AudioFrame.from_ndarray(track[:, position:position + 1024], format="fltp", layout="mono")

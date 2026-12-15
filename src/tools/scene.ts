@@ -53,7 +53,7 @@ export function registerScene(ctx: Context, settings: PluginConfig, queue: Rende
     name: 'kd1_scene',
     description: disabled
       ? `${disabled}。describe 只读，主讲获写权限可 select 或 notes。只解释或交付未执行源码，禁止用 shell 绕过。`
-      : '本机隔离绘图。/dsh-kd1-anime 讲新概念默认同轮依次交 3–6 段：直觉、原因、应用与边界。先做好并交付第一段，不等继续；指定单片、静图或读数从其要求。每段独立 ManimGX .py，inspect 后一次 render 带 reviewFrames，缺帧才 frame，缺读数才 measure。describe 只读；实看和验算后按需 select、notes，不阻塞观看。禁止 shell 绕过。',
+      : '本机隔离绘图。/dsh-kd1-anime 讲新概念默认同轮依次交 3–6 段：直觉、原因、应用与边界。先做好并交付第一段，不等继续；指定单片、静图或读数从其要求。每段独立 ManimGX .py，inspect 后一次 render 带 reviewFrames，缺帧才 frame，缺读数才 measure。describe 只读；仅明确要求存档且实看验算后才 select、notes。用 read/write 直接读写场景，不用 bash 建目录、探测或执行。',
     parameters: {
       action: { ...text, enum: ['inspect', 'frame', 'render', 'measure', 'describe', 'select', 'notes'] },
       parameters: { type: 'object', additionalProperties: true, description: 'inspect：已声明的参数名到有限数值，如 {"length_m":9}。未覆盖项取默认值或指定实例。' },

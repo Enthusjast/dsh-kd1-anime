@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { Ajv } from 'ajv'
+import { Ajv, type ValidateFunction } from 'ajv'
 import { Failure, invalid } from '../contracts.js'
 import type { Values } from './parameters.js'
 
@@ -73,7 +73,12 @@ export type Report = {
 const schema = JSON.parse(readFileSync(new URL('../../protocol/scenes/v1.json', import.meta.url), 'utf8'))
 const validator = new Ajv({ strictTypes: false, ownProperties: true })
 validator.addSchema(schema, 'native')
-const validCall = validator.compile<SceneCall>({ $ref: 'native#/definitions/call' })
+// Report errors from the requested operation only. A union error would also list
+// all the unrelated fields required by the other six operations.
+const actions = new Map<string, ValidateFunction<SceneCall>>()
+for (const [index, branch] of schema.definitions.call.oneOf.entries()) {
+  actions.set(branch.properties.action.const, validator.compile<SceneCall>({ $ref: `native#/definitions/call/oneOf/${index}` }))
+}
 const validReport = validator.compile<Report>({ $ref: 'native#/definitions/report' })
 
 export function rejectLegacy(id: unknown) {
@@ -89,7 +94,19 @@ export function parseCall(value: unknown): SceneCall {
       throw new Failure('time_out_of_range', hints.time_out_of_range)
     }
   }
-  if (!validCall(value)) invalid('场景操作或字段无效。inspect 需要源码与入口；frame、render、measure 需要实验 ID 和修订号。select 和 notes 需要步骤与上次选择版本。')
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.hasOwn(value, 'action') ||
+      !('action' in value) || typeof value.action !== 'string') invalid('请指定场景操作 action。')
+  const action = value.action
+  const validate = actions.get(action)
+  if (!validate) invalid('未知场景操作。请选择 inspect、frame、render、measure、describe、select 或 notes。')
+  if (!validate(value)) {
+    const issue = validate.errors?.[0]
+    const detail = issue?.keyword === 'required' ? `缺少 ${issue.params.missingProperty}` :
+      issue?.keyword === 'additionalProperties' ? `不接受字段 ${String(issue.params.additionalProperty).slice(0, 64)}` :
+        `${issue?.instancePath || '参数'} ${issue?.message ?? '无效'}`
+    if (action === 'select') invalid(`select：${detail}。用 frame 返回的 reviewTarget，另填 step、expectedVersion、question、explanation、reasoning、observation、limitations。不猜摘要，不重复提交相同失败请求。`)
+    invalid(`${action}：${detail}。请核对该操作的字段、类型和取值范围。`)
+  }
   if (value.action === 'describe' && (value.step && Object.keys(value).some(k => !['action', 'experimentId', 'step'].includes(k)) ||
       value.batchId && (value.cursor || value.lightweight || value.limit))) invalid('步骤和精确批次查询不能使用轻量分页。')
   if (value.action === 'inspect' && value.source.split('/').some(part => !part || part === '.' || part === '..')) {

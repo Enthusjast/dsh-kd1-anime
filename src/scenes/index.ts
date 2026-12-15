@@ -20,10 +20,16 @@ import { batchKey, batches, commit, files, findSource, fullInspection, mediaByte
 
 function result(cwd: string, experimentId: string, snap: Snapshot, batch: Batch, cached: boolean, inspection?: Batch) {
   const artifacts = files(cwd, snap, batch)
+  const still = batch.action === 'frame' && artifacts.find(item => item.kind === 'frame')
   return {
     action: batch.action, experimentId, revision: snap.number, ...snap.meta,
     snapshotPath: relative(cwd, join(snap.dir, 'scene.py')), batchId: batch.id,
     ...batch.options, ...evidence(batch.report), cached, artifacts, readiness: readiness(batch, inspection),
+    ...(still && inspection && fullInspection(inspection) && { reviewTarget: {
+      experimentId, revision: snap.number, inspectionId: inspection.id, batchId: batch.id,
+      ...(batch.options.instanceId && { instanceId: batch.options.instanceId }),
+      reviewedAt: batch.report.actualTime, reviewedSha256: still.sha256,
+    } }),
     ...(inspection && { inspectionCoverage: inspection.report.temporalCoverage ?? 'unknown',
       inspectionLayout: inspection.report.layout, inspectionDiagnostics: inspection.report.diagnostics }),
     provenance: batch.action === 'measure' ? 'scene_calculation' : batch.options.video ? 'decoded_video' : 'source_snapshot',

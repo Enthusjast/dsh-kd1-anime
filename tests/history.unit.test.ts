@@ -81,6 +81,11 @@ it('rejects stale, cancelled and mismatched handoffs; exports a new relative not
     { inspectionId: await publish(5) }, { reviewFrameId: select.batchId }, { measureId: select.batchId }]) {
     await expect(saveLesson(cwd, { ...select, ...patch }, check)).rejects.toThrow()
   }
+  const { limitations, ...incomplete } = select
+  expect(() => parseCall(incomplete)).toThrow(/缺少 limitations/)
+  expect(() => parseCall({ ...select, reviewedSha256: 'short' })).toThrow(/reviewedSha256/)
+  expect(() => parseCall({ ...select, proof: 'ok' })).toThrow(/不接受字段 proof/)
+  expect(() => parseCall(Object.create(select))).toThrow(/action/)
   const writes = await Promise.allSettled([saveLesson(cwd, select, check), saveLesson(cwd, select, check)])
   expect(writes.filter(w => w.status === 'fulfilled')).toHaveLength(1)
   expect(writes.find(w => w.status === 'rejected')?.reason.code).toBe('selection_conflict')

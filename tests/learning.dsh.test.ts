@@ -124,6 +124,8 @@ native('keeps the 3D handoff and its selected batch intact when only the 2D auth
   const delivery = { action: 'frame', experimentId: b.experimentId, revision: 1, at: 2 }
   const selected = await invoke('scene', delivery)
   expect(selected.readiness.state).toBe('missing')
+  expect(selected.reviewTarget).toEqual({ experimentId: b.experimentId, revision: 1, inspectionId: b.batchId,
+    batchId: selected.batchId, reviewedSha256: selected.artifacts[0].sha256, reviewedAt: 2 })
   const choose = { action: 'select', step: 'side', expectedVersion: 0, experimentId: b.experimentId, revision: 1,
     inspectionId: b.batchId, batchId: selected.batchId, reviewedAt: 2, reviewedSha256: selected.artifacts[0].sha256,
     question: '纸张变形了吗？', explanation: '只旋转镜头。', reasoning: '顶点固定，边长一，面积为一。',
@@ -185,6 +187,7 @@ native('inspects, corrects and branches the same lesson without overwriting old 
   const clean = await invoke('scene', frame)
   const local = await invoke('scene', { ...frame, inspectionId: partial.batchId })
   expect(local.readiness.state).toBe('preview')
+  expect(local.reviewTarget).toBeUndefined()
   await expect(invoke('scene', { action: 'select', experimentId, revision: 2, step: 'square', expectedVersion: 0,
     batchId: local.batchId, inspectionId: partial.batchId, reviewedSha256: local.artifacts[0].sha256, reviewedAt: 3,
     question: '怎样补齐？', explanation: '补一个角。', reasoning: '长宽相等。', observation: '方形。', limitations: '一帧。' })).rejects.toThrow(/局部预览/)

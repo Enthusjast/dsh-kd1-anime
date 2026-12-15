@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, watch, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-export const inject = ['agents', 'agentPresets', 'tools', 'skills', 'jobs']
+export const inject = ['agents', 'agentPresets', 'tools', 'skills', 'jobs', 'connection', 'sessionController', 'sessionQuery']
 const stage = process.env.KD1_STAGE
 const prefix = 'kd1-lessons/demo'
 const source = `${prefix}/delay.py`
@@ -17,13 +17,21 @@ async function exercise(ctx) {
   })
   try {
     const { agent } = handle
+    const transport = ctx.connection.createSharedFetchHandler('/api')
+    const request = body => transport.fetch(new Request('http://localhost/api/kd1/lesson', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }), ctx.connection.browserPeer)
+    const status = await request({ op: 'status' })
     const skill = await ctx.skills.get('dsh-kd1-anime', { scope: agent })
     for (const name of ['kd1_visualize', 'kd1_compare', 'kd1_probe']) assert.equal(ctx.tools.get(name, agent), undefined)
     if (stage === 'removed') {
       assert.equal(ctx.tools.get('kd1_scene', agent), undefined)
       assert.equal(skill, undefined)
+      assert.equal(status.status, 404)
       return
     }
+    assert.equal(status.status, 200)
+    assert.deepEqual((await status.json()).checks, {})
     assert.ok(ctx.tools.get('kd1_scene', agent))
     assert.match(skill.content, /kd1_scene/)
     assert.doesNotMatch(skill.content, /kd1_(visualize|compare|probe)|scene\.elements/)
@@ -78,7 +86,23 @@ async function exercise(ctx) {
       return
     }
     if (stage === 'restart') {
-      const { experimentId, revision, batchId, video } = JSON.parse(await readFile('baseline.json', 'utf8'))
+      const { sessionId, experimentId, revision, batchId, video } = JSON.parse(await readFile('baseline.json', 'utf8'))
+      const restored = await request({ op: 'list', sessionId })
+      assert.equal(restored.status, 200)
+      const { items } = await restored.json()
+      assert.equal(items.length, 1)
+      const { kind, inspectionId, sha256 } = items[0]
+      assert.equal(kind, 'video')
+      assert.equal(sha256, video)
+      assert.equal(items[0].frames.length, 4)
+      const ref = { experimentId, revision, kind, inspectionId, batchId: items[0].batchId, sha256 }
+      const body = { op: 'media', sessionId, ref, kind, sha256 }
+      assert.equal((await request({ ...body, sessionId: agent.session.id })).status, 403)
+      assert.equal((await request({ ...body, sha256: '0'.repeat(64) })).status, 403)
+      assert.equal((await request({ ...body, path: 'unrelated.mp4' })).status, 400)
+      const bytes = await request(body)
+      assert.equal(bytes.headers.get('content-type'), 'video/mp4')
+      assert.equal(createHash('sha256').update(new Uint8Array(await bytes.arrayBuffer())).digest('hex'), sha256)
       const saved = await call({ action: 'describe', experimentId, revision })
       assert.ok(saved.results.some(batch => batch.id === batchId))
       const cached = await call(inspect)
@@ -110,7 +134,7 @@ async function exercise(ctx) {
     const still = await call({ action: 'frame', ...target, at: 1 })
     assert.equal(still.actualTime, 1)
     assert.equal(still.provenance, 'source_snapshot')
-    const render = { action: 'render', ...target, preset: 'draft', background: true }
+    const render = { action: 'render', ...target, preset: 'draft', background: true, reviewFrames: [0, .5, 1, 'end'] }
     const attempts = 'kd1-experiments/attempts'
     const events = watch(attempts, { recursive: true, signal: AbortSignal.timeout(40000) })
     const started = (async () => {
@@ -127,7 +151,8 @@ async function exercise(ctx) {
     const movie = JSON.parse(ctx.jobs.read(jobId, agent.id).result)
     assert.equal(movie.sha256, checked.sha256)
     assert.equal(movie.artifacts[0].kind, 'video')
-    await writeFile('baseline.json', JSON.stringify({ ...target, batchId, video: movie.artifacts[0].sha256 }))
+    assert.equal(movie.reviewFrames[2].videoTarget.batchId, movie.batchId)
+    await writeFile('baseline.json', JSON.stringify({ ...target, sessionId: agent.session.id, batchId, video: movie.artifacts[0].sha256 }))
   } finally { await handle.dispose() }
 }
 

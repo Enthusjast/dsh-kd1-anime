@@ -7,11 +7,27 @@ work=$(mktemp -d "$HOME/.kd1-release.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 pnpm pack --pack-destination "$work"
 tar -tzf "$work"/*.tgz > "$work/contents"
+skill=skills/dsh-kd1-anime
+guides=("$skill"/references/{authoring,design,review,troubleshooting}.md "$skill"/scenes/index.md
+        "$skill"/references/manimgx/{index,layout,math,motion,plots,rendering}.md)
+# Check source presence independently of the tarball: a packaging bug must not
+# silently turn a full candidate into a successful code-only run.
+export KD1_FULL_PACKAGE=0
+for guide in "${guides[@]}"; do
+  if [[ -e "$guide" ]]; then KD1_FULL_PACKAGE=1; break; fi
+done
+if [[ $KD1_FULL_PACKAGE == 0 ]]; then
+  if [[ ${KD1_REQUIRE_GUIDES:-0} == 1 ]] || grep -q 'kd1_scene' "$skill/SKILL.md"; then
+    echo '发布候选包缺少完整的教学指南。' >&2
+    exit 1
+  fi
+  echo '仅验证代码包：缺少可选教学指南，不生成发布候选产物。'
+  guides=()
+fi
 for asset in protocol/v2/{request,response}.json protocol/scenes/v1.json \
   python/src/dsh_kd1_anime/{native,diagnostics,isolation}.py \
-  skills/dsh-kd1-anime/{SKILL,references/{scene,authoring,design,review,troubleshooting},scenes/index}.md \
-  skills/dsh-kd1-anime/references/manimgx/{index,layout,math,motion,plots,rendering}.md \
-  skills/dsh-kd1-anime/scenes/{complete_square,secant_limit,pendulum_compare,linear_map,section_3d}.py; do
+  "$skill"/{SKILL,references/scene}.md "${guides[@]}" \
+  "$skill"/scenes/{complete_square,secant_limit,pendulum_compare,linear_map,section_3d}.py; do
   grep -Fxq "package/$asset" "$work/contents" || { echo "缺少插件资源 $asset" >&2; exit 1; }
 done
 if grep -Eq '^package/(protocol/v1/|python/src/dsh_kd1_anime/models/)|/(\.venv|kd1-lessons|kd1-experiments|\.env|\.git|__pycache__|node_modules)(/|$)|\.(mp4|whl|pem|key)$' "$work/contents"; then
@@ -63,3 +79,10 @@ dsh plugin --profile kd1-smoke remove dsh-kd1-anime
 dsh --profile kd1-smoke --dump-config > "$work/after"
 cmp "$work/before" "$work/after"
 sha256sum --check --quiet "$work/files"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+  echo "full_package=$KD1_FULL_PACKAGE" >> "$GITHUB_OUTPUT"
+  if [[ $KD1_FULL_PACKAGE == 1 ]]; then
+    mkdir -p "$RUNNER_TEMP/kd1-candidate"
+    cp "$work"/*.tgz "$RUNNER_TEMP/kd1-candidate/"
+  fi
+fi

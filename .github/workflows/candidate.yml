@@ -33,11 +33,13 @@ jobs:
           appendFileSync(process.env.GITHUB_ENV, `KD1_REQUIRE_ISOLATION=${available ? 1 : 0}\n`)
           JS
       - run: pnpm test:dsh
-      - run: pnpm test:release
+      - name: Verify installed package and determine release eligibility
+        id: release
+        run: pnpm test:release
       - run: uv run --project python --locked --python 3.14 pytest
-      - run: pnpm pack
       - uses: actions/upload-artifact@v4
+        if: steps.release.outputs.full_package == '1'
         with:
           name: dsh-kd1-anime
-          path: dsh-kd1-anime-*.tgz
+          path: ${{ runner.temp }}/kd1-candidate/dsh-kd1-anime-*.tgz
           if-no-files-found: error

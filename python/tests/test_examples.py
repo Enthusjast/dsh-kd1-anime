@@ -20,25 +20,36 @@ from dsh_kd1_anime import native
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = ROOT / "skills/dsh-kd1-anime"
 GUIDES = SKILL / "references/manimgx"
+requires_guides = pytest.mark.skipif(
+    not GUIDES.exists() and not (SKILL / "references/authoring.md").exists(),
+    reason="Optional GX teaching guides are absent from this code-only checkout",
+)
 
 
-def test_offline_api_provenance_matches_locked_wheel():
+@pytest.fixture(scope="module")
+def gx_version():
     python = ROOT / "python"
     project = tomllib.loads((python / "pyproject.toml").read_text())
     packages = tomllib.loads((python / "uv.lock").read_text())["package"]
     [gx] = [pkg for pkg in packages if pkg["name"] == "manimgx"]
     assert version("manimgx") == gx["version"]
     assert f"manimgx=={gx['version']}" in project["project"]["dependencies"]
+    return gx["version"]
+
+
+@requires_guides
+def test_offline_api_provenance_matches_locked_wheel(gx_version):
     for page in ("index", "layout", "math", "motion", "plots", "rendering"):
         _, header, content = (GUIDES / f"{page}.md").read_text().split("---", 2)
         metadata = dict(line.split(": ", 1) for line in header.strip().splitlines())
-        assert metadata["gxVersion"] == gx["version"]
+        assert metadata["gxVersion"] == gx_version
         assert re.fullmatch("[0-9a-f]{40}", metadata["commit"])
         assert metadata["license"] == "MIT"
         date.fromisoformat(metadata["verified"])
         assert f"https://github.com/academa-labs/manimgx/blob/{metadata['commit']}/{metadata['upstream']}" in content
 
 
+@requires_guides
 def test_authoring_examples_follow_tool_contract():
     schema = json.loads((ROOT / "protocol/scenes/v1.json").read_text())
     validate = fastjsonschema.compile({**schema, "$ref": "#/definitions/call"})
@@ -50,7 +61,7 @@ def test_authoring_examples_follow_tool_contract():
 
 
 @pytest.fixture
-def studio(tmp_path, monkeypatch):
+def studio(tmp_path, monkeypatch, gx_version):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "out").mkdir()
     for key in ("pixel_width", "pixel_height", "frame_rate"):
@@ -65,6 +76,7 @@ def inspect(kind, times=()):
         sheet.verify()
 
 
+@requires_guides
 @pytest.mark.usefixtures("studio")
 @pytest.mark.parametrize("page, classes", [
     ("layout", ["Pairs"]), ("math", ["Terms"]), ("motion", ["Measure", "Viewpoint"]),

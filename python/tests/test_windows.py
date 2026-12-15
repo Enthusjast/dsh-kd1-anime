@@ -1,0 +1,80 @@
+"""Run with the native Windows venv. Scene execution must never fall back to the parent."""
+
+import hashlib
+import json
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+import uuid
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'requires Windows x64')
+class WindowsScenes(unittest.TestCase):
+    def test_isolated_movie(self):
+        worker = Path(__file__).resolve().parents[1] / 'src/dsh_kd1_anime'
+        launcher = worker / 'windows.py'
+        key = hashlib.sha256(sys.executable.encode() + b''.join(file.read_bytes() for file in sorted(worker.rglob('*.py')) if file != launcher)).hexdigest()
+        with tempfile.TemporaryDirectory() as folder, socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen()
+            with socket.create_connection(listener.getsockname(), timeout=2):
+                listener.accept()[0].close()
+            root = Path(folder)
+            sentinel = root / 'private.txt'
+            sentinel.write_text('private')
+
+            def run(action, source=None, video=None, **options):
+                box = root / action
+                box.mkdir()
+                if source:
+                    (box / 'scene.py').write_text(source, encoding='utf-8')
+                if video:
+                    (box / 'input.mp4').write_bytes(video)
+                result = subprocess.run([sys.executable, '-I', '-B', '-S', str(launcher), sys.executable,
+                                         key, action, str(box), 'KD1.' + uuid.uuid4().hex],
+                                        input=json.dumps(dict(action=action, **options)).encode(),
+                                        stdout=subprocess.PIPE, timeout=120, check=True)
+                self.assertEqual(result.stdout, b'ready')
+                if action != 'probe':
+                    report = json.loads((box / 'out/report.json').read_bytes())
+                    self.assertEqual(report['diagnostics'], [])
+                    return report
+
+            run('probe')
+            lesson = f'''import os, socket, subprocess, sys
+from pathlib import Path
+import manimgx as m
+assert 'KD1_CANARY' not in os.environ
+for operation in (lambda: Path({str(sentinel)!r}).read_bytes(), lambda: Path('scene.py').write_text('bad'),
+                  lambda: Path('out/extra').write_text('bad'), lambda: Path(sys.executable).with_suffix('.x').touch(),
+                  lambda: subprocess.run([sys.executable, '-V'], check=True)):
+    try: operation()
+    except OSError: pass
+    else: raise RuntimeError('unexpected access')
+with socket.socket() as sock:
+    sock.settimeout(1)
+    try: sock.connect({listener.getsockname()!r})
+    except OSError: pass
+    else: raise RuntimeError('network was not blocked')
+class Lesson(m.Scene):
+    def construct(self):
+        self.add(m.Text('傅里叶展开').shift(m.UP))
+        point = m.Dot().shift(m.LEFT)
+        self.add(point)
+        self.play(point.animate.shift(2*m.RIGHT), run_time=0.3)
+'''
+            run('inspect', lesson, sceneClass='Lesson')
+            run('render', lesson, sceneClass='Lesson', preset='draft')
+            movie = (root / 'render/out/video.mp4').read_bytes()
+            self.assertGreater(len(movie), 500)
+            facts = run('verify', video=movie, preset='draft')
+            self.assertEqual((facts['width'], facts['height']), (1280, 720))
+            self.assertEqual(run('decode', video=movie, at=0, preset='draft')['actualTime'], 0)
+            self.assertEqual(sentinel.read_text(), 'private')
+
+
+if __name__ == '__main__':
+    unittest.main()

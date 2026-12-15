@@ -21,7 +21,7 @@ if [[ $KD1_FULL_PACKAGE == 0 ]]; then
   echo '仅验证代码包：缺少可选教学指南，不生成发布候选产物。'
   guides=()
 fi
-for asset in protocol/scenes/v1.json python/src/dsh_kd1_anime/{native,diagnostics,isolation,doctor,temporal,teaching/__init__,teaching/layout}.py \
+for asset in protocol/scenes/v1.json python/src/dsh_kd1_anime/{native,diagnostics,isolation,windows,doctor,temporal,teaching/__init__,teaching/layout}.py \
   dist/{index,tools/scene,runtime/identity}.js "dist/$skill/SKILL.md" "${guides[@]/#/dist/}" \
   "dist/$skill"/scenes/{complete_square,secant_limit,pendulum_compare,linear_map,section_3d,delay,measurement,narrative,flatten,projection}.py; do
   grep -Fxq "package/$asset" "$work/contents" || { echo "缺少插件资源 $asset" >&2; exit 1; }
@@ -35,7 +35,7 @@ python/.venv/bin/python -I - "$work"/*.whl <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as wheel:
     modules = {name for name in wheel.namelist() if name.startswith('dsh_kd1_anime/')}
-    assert modules == {f'dsh_kd1_anime/{n}.py' for n in ('__init__', 'native', 'diagnostics', 'doctor', 'isolation', 'temporal', 'teaching/__init__', 'teaching/layout')}, modules
+    assert modules == {f'dsh_kd1_anime/{n}.py' for n in ('__init__', 'native', 'diagnostics', 'doctor', 'isolation', 'windows', 'temporal', 'teaching/__init__', 'teaching/layout')}, modules
     metadata = next(name for name in wheel.namelist() if name.endswith('.dist-info/METADATA'))
     assert b'fastjsonschema' not in wheel.read(metadata)
 PY

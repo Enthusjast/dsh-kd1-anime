@@ -109,7 +109,8 @@ export function parseCall(value: unknown): SceneCall {
   }
   if (value.action === 'describe' && (value.step && Object.keys(value).some(k => !['action', 'experimentId', 'step'].includes(k)) ||
       value.batchId && (value.cursor || value.lightweight || value.limit))) invalid('步骤和精确批次查询不能使用轻量分页。')
-  if (value.action === 'inspect' && value.source.split('/').some(part => !part || part === '.' || part === '..')) {
+  if (value.action === 'inspect' && value.source.split('/').some(part => !part || part === '.' || part === '..' ||
+      process.platform === 'win32' && (/[. ]$/.test(part) || /^(?:con|nul|aux|prn|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)))) {
     invalid('source 必须是工作区内相对 .py 路径。')
   }
   return value

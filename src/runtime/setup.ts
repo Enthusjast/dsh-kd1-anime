@@ -14,7 +14,14 @@ const python = config().python
 const check = `import sys, importlib.metadata as md
 assert sys.version_info[:2] == (3, 13) and md.version('dsh-kd1-anime') == '${version}'
 from dsh_kd1_anime.doctor import check_installation
-check_installation()`
+check_installation()
+if sys.platform == 'win32':
+    from pathlib import Path
+    from dsh_kd1_anime import windows
+    package = Path(windows.__file__).parent
+    shipped = Path(sys.argv[1])
+    for file in shipped.rglob('*.py'):
+        assert (package / file.relative_to(shipped)).read_bytes() == file.read_bytes()`
 
 // Installation is plugin maintenance, never a command supplied by a workspace or a model.
 function installationEnv() {
@@ -52,7 +59,7 @@ async function launch(file: string, args: string[], signal: AbortSignal) {
 
 async function usable(signal: AbortSignal) {
   try {
-    return await launch(python, ['-I', '-B', '-c', check], signal)
+    return await launch(python, ['-I', '-B', '-c', check, join(project, 'src', 'dsh_kd1_anime')], signal)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     return false

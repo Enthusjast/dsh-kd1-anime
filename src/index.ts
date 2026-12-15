@@ -16,7 +16,7 @@ export type Config = Partial<PluginConfig>
 export const Config: Schema<Config> = Schema.object({
   python: Schema.string().description('专用 Python 解释器的绝对路径'),
   timeoutMs: Schema.number().description('单次工作进程超时（毫秒）'),
-  pythonScenes: Schema.boolean().default(false).description('实验性原生 GX 场景：仅在本机严格隔离可用时执行。'),
+  pythonScenes: Schema.boolean().default(false).description('启用动画并自动准备本机 Python。仅在 Windows x64 AppContainer 或 Linux x64 隔离可用时执行。'),
   sceneAssets: Schema.dict(Schema.string()).description('允许场景只读的素材：工作区相对路径到 SHA-256 的映射。'),
 })
 

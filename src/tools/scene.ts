@@ -42,12 +42,12 @@ const output = {
 
 export function registerScene(ctx: Context, settings: PluginConfig, queue: RenderQueue, setup?: PythonSetup) {
   const disabled = !settings.pythonScenes ? '原生场景执行未获授权（pythonScenes 默认关闭）'
-    : !isolationPlatform() ? '当前平台不提供所需的本地 Linux x64 隔离' : undefined
+    : !isolationPlatform() ? '需要本地 Windows x64 AppContainer 或非 root Linux x64 隔离' : undefined
   ctx.tools.register(defineTool({
     name: 'kd1_scene',
     description: disabled
       ? `${disabled}。describe 只读，主讲获写权限可 select 或 notes。只解释或交付未执行源码，禁止用 shell 绕过。`
-      : '编写 ManimGX .py，inspect 冻结参数与源码，frame/render/measure 用检查过的修订和实例。describe 只读；主讲实际读图、独立验算后方可 select，按需 notes。不允许 shell 绕过隔离。',
+      : '已启用本机隔离绘图。/dsh-kd1-anime 讲解新主题默认交付动画：先写 ManimGX .py，inspect 冻结源码，render 生成 MP4，frame 抽帧，measure 读数。describe 只读；实际读图、独立验算后才 select，按需 notes。禁止 shell 绕过隔离。',
     parameters: {
       action: { ...text, enum: ['inspect', 'frame', 'render', 'measure', 'describe', 'select', 'notes'] },
       parameters: { type: 'object', additionalProperties: true, description: 'inspect：已声明的参数名到有限数值，如 {"length_m":9}。未覆盖项取默认值或指定实例。' },
@@ -69,7 +69,7 @@ export function registerScene(ctx: Context, settings: PluginConfig, queue: Rende
       reasoning: { type: 'string', description: 'select 必填：独立依据、条件与容差。' },
       observation: { type: 'string', description: 'select 必填：实际读图所见。' },
       limitations: { type: 'string', description: 'select 必填：未核实范围。' }, warningReason: { type: 'string' },
-      source: { type: 'string', description: 'inspect：当前工作区内的相对 .py 路径，不允许链接。' },
+      source: { type: 'string', description: 'inspect：当前工作区内相对 .py 路径，例如 kd1-lessons/demo.py，Windows 也用正斜杠，不允许链接。' },
       sceneClass: { type: 'string', description: 'inspect：单个入口类名。' },
       assets: { type: 'array', items: { type: 'string' }, description: 'inspect：已获 profile 批准的同目录素材文件名，最多 4 个。场景从 assets/ 读取。' },
       times: { type: 'array', items: moment, description: '替换默认采样，最多 36 个时刻；需要全长时包含 end。' },

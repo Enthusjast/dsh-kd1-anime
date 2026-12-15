@@ -1,9 +1,11 @@
-import { lstat, readdir, realpath, unlink } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { lstat, mkdir, mkdtemp, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
+import { isAbsolute, join, sep } from 'node:path'
+import { tmpdir } from 'node:os'
+import { bounded } from '../results/media.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
-import { isolationPlatform, systemPython, flags } from './capability.js'
+import { command, isolationPlatform, launcherEnv } from './capability.js'
 import { Failure, type Config } from '../contracts.js'
 import { invalidMedia, type SceneRequest } from '../scenes/protocol.js'
 import { workspace } from './index.js'
@@ -11,7 +13,9 @@ import { workspace } from './index.js'
 const MiB = 1024 * 1024
 
 function denied() {
-  return new Failure('execution_denied', '无法建立原生场景隔离。请检查启用设置、Linux 用户命名空间、bubblewrap、seccomp 和专用 Python 环境。')
+  return new Failure('execution_denied', process.platform === 'win32' ?
+    '无法建立 Windows AppContainer 隔离。请检查本机 Python 环境、临时目录权限及系统隔离策略。' :
+    '无法建立原生场景隔离。请检查启用设置、Linux 用户命名空间、bubblewrap、seccomp 和专用 Python 环境。')
 }
 
 async function outputs(cwd: string, action: SceneRequest['action']) {
@@ -36,40 +40,66 @@ export async function isolate(
 ): Promise<void> {
   signal.throwIfAborted()
   if (!('pythonScenes' in config) || config.pythonScenes !== true || !isolationPlatform() || !isAbsolute(config.python)) throw denied()
+  let box: string | undefined
   const deadline = new AbortController()
   const control = AbortSignal.any([signal, deadline.signal])
   const timer = setTimeout(() => deadline.abort(new Failure('timeout', '场景处理超时，请缩短动画或减少采样。')), config.timeoutMs)
   try {
     const current = await workspace(ctx, agent, control)
     const attempts = join(current, 'kd1-experiments', 'attempts')
-    if (!cwd.startsWith(attempts + '/') || await realpath(cwd) !== cwd) {
+    if (!cwd.startsWith(attempts + sep) || await realpath(cwd) !== cwd) {
       throw new Failure('permission_denied', '场景只能在当前工作区的独立尝试目录中执行。')
     }
-    // File policy is enforced by the tighter descriptor allowlist, even in
-    // danger-full-access. Never use a provider fallback or grant the workspace.
+    // Never grant the workspace to the worker, even in danger-full-access.
     const { mode } = ctx.sandboxPolicy.resolve({ session: agent.session })
     if (mode !== 'danger-full-access' && mode !== 'workspace-write') throw denied()
     const env: NodeJS.ProcessEnv = Object.create(null)
     for (const key of Object.keys(scrubbedParentEnv())) env[key] = undefined
+    Object.assign(env, launcherEnv())
+    if (process.platform === 'win32') {
+      // ACLs apply only to fresh private copies, never the workspace or linked user files.
+      box = await mkdtemp(join(await realpath(tmpdir()), 'kd1-scene-'))
+      const input = request.action === 'png' ? 'input.png' : ['verify', 'decode'].includes(request.action) ? 'input.mp4' : 'scene.py'
+      await writeFile(join(box, input), await bounded(join(cwd, input), input === 'scene.py' ? 128 * 1024 : 32 * MiB), { flag: 'wx', signal: control })
+      if (request.assets?.length) {
+        await mkdir(join(box, 'assets'))
+        for (const asset of request.assets) {
+          if (!/^[A-Za-z0-9_-]{1,64}\.(png|jpg|csv|json)$/.test(asset)) throw denied()
+          await writeFile(join(box, 'assets', asset), await bounded(join(cwd, asset), 4 * MiB), { flag: 'wx', signal: control })
+        }
+      }
+    }
+    const { argv, cleanup } = await command(config.python, request.action, box ?? cwd, request.assets)
     control.throwIfAborted()
+    if (await workspace(ctx, agent, control) !== current || !config.pythonScenes) throw denied()
     const handle = ctx.subprocess.spawn({
-      argv: [systemPython, ...flags, config.python, request.action, cwd, ...(request.assets ?? [])],
-      cwd: '/', env, signal: control, graceMs: 250,
+      argv, cwd: box ?? '/', env, signal: control, graceMs: 250,
       stdio: { stdin: { data: JSON.stringify(request) }, stdout: { maxBytes: 16 }, stderr: { maxBytes: 1024 } },
     })
     let outcome
+    let ready = false
     try {
       outcome = await handle.done
+      ready = handle.collected.stdout!.readFrom(0).text === 'ready'
     } finally {
       handle.terminate()
       await handle.waitForExit()
+      if (!ready || outcome?.exitCode !== 0 || outcome.signal !== null) await cleanup?.()
     }
     control.throwIfAborted()
-    if (handle.collected.stdout!.readFrom(0).text !== 'ready') throw denied()
+    if (!ready) throw denied()
     if (outcome.exitCode !== 0 || outcome.signal !== null) {
       throw new Failure('worker_failed', '场景进程异常结束或超过资源限制。未采纳其输出。')
     }
-    await outputs(cwd, request.action)
+    await outputs(box ?? cwd, request.action)
+    if (box) {
+      const folder = join(cwd, 'out')
+      await mkdir(folder)
+      for (const name of await readdir(join(box, 'out'))) {
+        const data = await bounded(join(box, 'out', name), 32 * MiB)
+        await writeFile(join(folder, name), data, { flag: 'wx', signal: control })
+      }
+    }
     control.throwIfAborted()
   } catch (error) {
     control.throwIfAborted()
@@ -77,5 +107,6 @@ export async function isolate(
     throw denied()
   } finally {
     clearTimeout(timer)
+    if (box) await rm(box, { recursive: true, force: true, maxRetries: 3 })
   }
 }

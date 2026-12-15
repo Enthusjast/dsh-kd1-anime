@@ -168,9 +168,11 @@ def _take(kind, request):
     made = observed()
     motion = coverage is not None and strategy != "fast" and not made.three_d
     try:
-        # The GX muxer creates sibling files. Only the finished bytes may cross
-        # from the sandbox's private tmpfs into the pre-mounted output file.
-        with TemporaryDirectory(dir="/tmp") if action == "render" else nullcontext() as scratch:
+        # AppContainer rewrites TEMP; the launcher already owns a per-call scratch directory.
+        scratch_dir = nullcontext()
+        if action == "render":
+            scratch_dir = nullcontext("tmp") if sys.platform == "win32" else TemporaryDirectory(dir="/tmp")
+        with scratch_dir as scratch:
             video = Path(scratch) / "video.mp4" if scratch else None
             film = made.render(video, plays=ended, frames=capture if action == "frame" else None)
             if video:

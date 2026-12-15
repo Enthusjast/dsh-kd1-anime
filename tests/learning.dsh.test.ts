@@ -17,6 +17,7 @@ import * as plugin from '../src/index.js'
 import { config } from '../src/config.js'
 import { isolationAvailable } from '../src/runtime/capability.js'
 import { digest } from '../src/results/media.js'
+import { batchKey, record, save, type Batch, type Source } from '../src/scenes/store.js'
 
 // Only advertise modalities. No LLM session or model request is needed to exercise native dispatch.
 class Catalog extends LlmAdapter {
@@ -211,6 +212,48 @@ native('inspects, corrects and branches the same lesson without overwriting old 
   expect(await readFile(join(dir, saved.snapshotPath), 'utf8')).toBe(original)
   await expect(invoke('scene', frame)).rejects.toThrow(/execution_denied|未获授权/)
 }, 120000)
+
+native('never promotes video frames from a partial inspection after a full reinspection', async () => {
+  const { dir, invoke, root } = await setup(true)
+  const inspect = { action: 'inspect', source: 'hold.py', sceneClass: 'Hold' }
+  await writeFile(join(dir, inspect.source), `import manimgx as m
+class Hold(m.Scene):
+    def construct(self):
+        self.add(m.Dot())
+        self.wait(.2)
+`)
+  const partial = await invoke('scene', { ...inspect, times: [0] })
+  expect(partial.partial).toBe(true)
+  const { experimentId, revision } = partial
+  const movie = await invoke('scene', { action: 'render', experimentId, revision })
+  expect(movie.inspectionId).toBe(partial.batchId)
+  const full = await invoke('scene', inspect)
+  expect(full).toMatchObject({ revision, partial: false })
+  const frame = { action: 'frame', experimentId, revision, at: 0 }
+  const fresh = await invoke('scene', frame)
+  expect(fresh).toMatchObject({ inspectionId: full.batchId, provenance: 'source_snapshot' })
+  expect(fresh.videoBatchId).toBeUndefined()
+  const pinned = { ...frame, videoSha256: movie.artifacts[0].sha256 }
+  await expect(invoke('scene', pinned)).rejects.toThrow(/检查批次/)
+  const preview = await invoke('scene', { ...pinned, inspectionId: partial.batchId })
+  expect(preview).toMatchObject({ provenance: 'decoded_video', videoBatchId: movie.batchId, readiness: { state: 'preview' } })
+
+  // Recreate a previously published cross-inspection record with valid checksums and real decoded bytes.
+  const folder = join(root, experimentId, String(revision))
+  const meta = await record<Source>(join(folder, 'source.json'))
+  const stale = await record<Batch>(join(folder, 'results', preview.batchId, 'batch.json'))
+  stale.id = randomUUID()
+  stale.options.inspectionId = full.batchId
+  stale.key = batchKey(meta, stale.action, stale.options)
+  const output = join(folder, 'results', stale.id)
+  await mkdir(output)
+  await writeFile(join(output, 'frame.png'), await readFile(join(dir, preview.artifacts[0].path)))
+  await save(join(output, 'batch.json'), stale)
+  const choose = { action: 'select', step: 'hold', expectedVersion: 0, ...fresh.reviewTarget,
+    question: '点动了吗？', explanation: '保持静止。', reasoning: '位置恒定。', observation: '点在中心。', limitations: '只看首帧。' }
+  await expect(invoke('scene', { ...choose, batchId: stale.id, reviewedSha256: preview.artifacts[0].sha256 })).rejects.toThrow(/检查批次/)
+  expect(await invoke('scene', choose)).toMatchObject({ version: 1, batchId: fresh.batchId })
+})
 
 native('decodes the matching video and keeps old frames after edits and background cancellation', async () => {
   const { dir, root, agent, ctx, invoke } = await setup(true)

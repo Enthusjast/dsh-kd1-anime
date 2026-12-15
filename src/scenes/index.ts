@@ -150,10 +150,10 @@ async function runScene(cwd: string, ctx: Context, agent: Agent, settings: Plugi
   if (args.action === 'frame') {
     options.at = args.at
     request.at = args.at
-    const movie = history.find(item => item.action === 'render' && (!args.inspectionId || item.options.inspectionId === args.inspectionId) &&
+    const movie = history.find(item => item.action === 'render' && item.options.inspectionId === options.inspectionId &&
       (args.preset === undefined || args.preset === item.options.preset) &&
       item.artifacts.some(a => a.kind === 'video' && (!args.videoSha256 || a.sha256 === args.videoSha256)))
-    if (args.videoSha256 && !movie) invalid('找不到匹配此修订、参数和清晰度的视频摘要。')
+    if (args.videoSha256 && !movie) invalid('找不到匹配此修订、参数、检查批次和清晰度的视频摘要。')
     if (movie && current) {
       const video = movie.artifacts.find(a => a.kind === 'video')!
       input = await mediaBytes(current, movie, video)

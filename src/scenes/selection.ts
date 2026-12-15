@@ -42,9 +42,9 @@ async function evidenceFor(snap: Snapshot, history: Batch[], ref: Selection, ima
   const linked = new Set([inspection, result, review])
   if (review.options.video) {
     const movie = history.find(b => b.action === 'render' && (!review.options.videoBatchId || b.id === review.options.videoBatchId) &&
-      b.options.instanceId === ref.instanceId &&
+      b.options.instanceId === ref.instanceId && b.options.inspectionId === ref.inspectionId &&
       b.options.preset === review.options.preset && b.artifacts.some(a => a.kind === 'video' && a.sha256 === review.options.video))
-    if (!movie) invalid('解码来源视频已丢失。')
+    if (!movie) invalid('解码来源视频已丢失或与所选检查批次不符。')
     linked.add(movie)
   }
   if (ref.measureId) {

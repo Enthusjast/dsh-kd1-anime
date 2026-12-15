@@ -7,7 +7,7 @@ import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { expect, it, onTestFinished } from 'vitest'
 import { config, root } from '../src/config.js'
-import { isolationAvailable } from '../src/runtime/isolation.js'
+import { isolationAvailable } from '../src/runtime/capability.js'
 import { scene } from '../src/scenes/index.js'
 import { parseCall, validateReport } from '../src/scenes/protocol.js'
 

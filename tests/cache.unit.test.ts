@@ -29,7 +29,10 @@ it('invalidates worker identity after a venv rebuild or a same-sized Python edit
   const edited = await workerIdentity(python)
   expect(edited).not.toBe(initial)
   await writeFile(join(views, 'geometry.pyc'), 'ignored')
+  await mkdir(join(site, '__pycache__'))
   expect(await workerIdentity(python)).toBe(edited)
+  await mkdir(join(site, 'manimgx-0.1.1.dist-info'))
+  expect(await workerIdentity(python)).not.toBe(edited)
 })
 
 it('rejects workspace-relative interpreters and invalid timeout overrides', () => {

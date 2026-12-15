@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { config } from './config.js'
 import { PythonSetup } from './runtime/setup.js'
-import { isolationAvailable, isolationPlatform } from './runtime/isolation.js'
+import { isolationAvailable, isolationPlatform } from './runtime/capability.js'
 
 function invoke(file: string, args: string[], cwd: string) {
   const result = spawnSync(file, args, {
@@ -40,7 +40,7 @@ if (command === 'setup' && !isolationPlatform()) {
     ] as const
     for (const [label, args] of checks) {
       console.log(label, python)
-      if (!invoke(python, ['-I', ...args], cwd)) {
+      if (!invoke(python, ['-I', '-B', ...args], cwd)) {
         console.error(label + '失败；检查解释器路径，运行 kd1-env setup，并检查 Vulkan 或软件后端。')
         process.exitCode = 1
         break

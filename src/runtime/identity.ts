@@ -33,7 +33,14 @@ export async function workerIdentity(python: string): Promise<string> {
     const path = join(dirname(python), '..', folder, 'site-packages')
     try {
       const info = await stat(path)
-      return [folder, info.dev, info.ino, info.mtimeMs, await workerFingerprint(path)]
+      // Importing _virtualenv.py may create __pycache__ at the root. Only
+      // installed distributions and worker content should invalidate a scene.
+      const packages = (await readdir(path)).filter(name => name.endsWith('.dist-info')).sort()
+      const installed = await Promise.all(packages.map(async name => {
+        const record = await stat(join(path, name))
+        return [name, record.ino, record.mtimeMs]
+      }))
+      return [folder, info.dev, info.ino, installed, await workerFingerprint(path)]
     } catch (error) {
       if (!hasCode(error, 'ENOENT')) throw error
       return null

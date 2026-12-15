@@ -10,7 +10,7 @@ import { scene } from '../scenes/index.js'
 import { parseCall } from '../scenes/protocol.js'
 import { deliver } from './attachments.js'
 import { reportFailure } from './errors.js'
-import { isolationPlatform } from '../runtime/isolation.js'
+import { isolationPlatform } from '../runtime/capability.js'
 import { renderJob } from './jobs.js'
 import type { RenderQueue } from './queue.js'
 
@@ -22,6 +22,14 @@ const output = {
     properties: {
       kind: { ...text, const: 'foreground' }, action: text, experimentId: text,
       revision: { type: 'integer', required: true }, visualReview: text,
+      provenance: { type: 'string', enum: ['scene_calculation', 'source_snapshot', 'decoded_video'] },
+      measurement: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          physicalTime: { type: 'number', required: true }, method: text, conditions: text,
+          values: { type: 'object', required: true, additionalProperties: true },
+        },
+      },
       image: { type: 'object', additionalProperties: true },
       artifacts: { type: 'array', items: { type: 'object', additionalProperties: true } },
       diagnostics: { type: 'array', items: { type: 'object', additionalProperties: true } },

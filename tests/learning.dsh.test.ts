@@ -15,7 +15,7 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { expect, it, onTestFinished } from 'vitest'
 import * as plugin from '../src/index.js'
 import { config } from '../src/config.js'
-import { isolationAvailable } from '../src/runtime/isolation.js'
+import { isolationAvailable } from '../src/runtime/capability.js'
 import { digest } from '../src/results/media.js'
 
 // Only advertise modalities. No LLM session or model request is needed to exercise native dispatch.
@@ -108,6 +108,37 @@ native('changes only the requested source and measures the same instant without 
   expect(zero.measurement.values.speed.value).toBeUndefined()
   const values = await invoke('scene', { action: 'measure', experimentId: sample.experimentId, revision: 1, at: 2 })
   expect(values.measurement.values).toMatchObject({ speed: { value: 2, unit: 'm/s' }, distance: { value: 4, unit: 'm' } })
+})
+
+native('keeps the 3D handoff and its selected batch intact when only the 2D author revises', async () => {
+  const { dir, invoke, root } = await setup(true)
+  const sources = resolve('skills/dsh-kd1-anime/scenes')
+  await Promise.all(['flatten.py', 'projection.py'].map(async file => {
+    await writeFile(join(dir, file), await readFile(join(sources, file)))
+  }))
+  const flat = { action: 'inspect', source: 'flatten.py', sceneClass: 'FlattenMap', times: [3, 'end'] }
+  const side = { action: 'inspect', source: 'projection.py', sceneClass: 'SideProjection', times: [2, 'end'] }
+  const [a, b] = await Promise.all([invoke('scene', flat), invoke('scene', side)])
+  expect(a.experimentId).not.toBe(b.experimentId)
+  expect(b.layout.status).toBe('skipped_3d')
+  const delivery = { action: 'frame', experimentId: b.experimentId, revision: 1, at: 2 }
+  const selected = await invoke('scene', delivery)
+  const original = await readFile(join(dir, 'projection.py'))
+  const before = await invoke('scene', { action: 'describe', experimentId: b.experimentId })
+  const file = join(dir, 'flatten.py')
+  const text = await readFile(file, 'utf8')
+  await writeFile(file, text.replace('d = 0.0', 'd = 0.5'))
+  await expect(invoke('scene', { ...flat, experimentId: b.experimentId, baseRevision: 1 })).rejects.toThrow(/匹配/)
+  const revised = await invoke('scene', { ...flat, experimentId: a.experimentId, baseRevision: 1 })
+  expect(revised).toMatchObject({ revision: 2, baseRevision: 1, experimentId: a.experimentId })
+  expect(revised.batchId).not.toBe(a.batchId)
+  const oldReview = await invoke('scene', { action: 'describe', experimentId: a.experimentId, revision: 1 })
+  expect(oldReview.results.map((item: {id: string}) => item.id)).toEqual([a.batchId])
+  const duplicate = await invoke('scene', delivery)
+  expect(duplicate).toMatchObject({ cached: true, revision: 1, batchId: selected.batchId, artifacts: selected.artifacts })
+  expect(await invoke('scene', { action: 'describe', experimentId: b.experimentId })).toEqual(before)
+  expect(await readdir(join(root, b.experimentId))).toEqual(['1'])
+  expect(await readFile(join(dir, 'projection.py'))).toEqual(original)
 })
 
 native('inspects, corrects and branches the same lesson without overwriting old evidence', async () => {

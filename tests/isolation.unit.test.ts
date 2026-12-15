@@ -10,7 +10,8 @@ import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { PNG } from 'pngjs'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { root } from '../src/config.js'
-import { isolate, isolationAvailable } from '../src/runtime/isolation.js'
+import { isolate } from '../src/runtime/isolation.js'
+import { isolationAvailable } from '../src/runtime/capability.js'
 import type { SceneRequest } from '../src/scenes/protocol.js'
 
 const environment = join(root, 'python', '.venv')

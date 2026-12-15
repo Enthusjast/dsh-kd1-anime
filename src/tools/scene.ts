@@ -135,7 +135,7 @@ export function registerScene(ctx: Context, settings: PluginConfig, queue: Rende
           experimentId: value.experimentId, revision: value.revision,
           path: join(await workspace(ctx, agent, signal), preview.path), bytes: preview.bytes, sha256: preview.sha256,
         }, exec.parent !== undefined)) : { visualReview: args.action === 'measure'
-          ? '场景计算值，不是独立验算；未绘图。' : '仅返回记录或诊断，未进行视觉复核。' }
+          ? '场景计算值，不是独立验算；未绘图。只要读数就只报数值、单位与条件。位置符号决定在哪侧，速度符号只表示运动方向。判断是否越界须按未舍入值、正方向和临界时刻交叉核对，证据不足不推断。' : '仅返回记录或诊断，未进行视觉复核。' }
         return { kind: 'foreground', ...value, workspaceId, visualReview: delivery.visualReview,
           ...(delivery.image && { image: { ...delivery.image } }) } as InferValue<typeof output>
       } catch (error) { return reportFailure(error, signal) }

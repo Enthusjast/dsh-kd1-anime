@@ -23,7 +23,7 @@ if [[ $KD1_FULL_PACKAGE == 0 ]]; then
 fi
 for asset in protocol/scenes/v1.json python/src/dsh_kd1_anime/{native,diagnostics,isolation,windows,doctor,temporal,narration,teaching/__init__,teaching/layout}.py \
   dist/{index,client,media/routes,tools/scene,runtime/identity}.js "dist/$skill/SKILL.md" "${guides[@]/#/dist/}" \
-  "dist/$skill"/scenes/{complete_square,secant_limit,pendulum_compare,linear_map,section_3d,delay,measurement,narrative,flatten,projection,pointwise_sum,projection_inner_product,partial_sum_error}.py; do
+  "dist/$skill"/scenes/{complete_square,secant_limit,pendulum_compare,linear_map,section_3d,delay,measurement,velocity_components,flatten,projection,pointwise_sum,projection_inner_product,partial_sum_error}.py; do
   grep -Fxq "package/$asset" "$work/contents" || { echo "缺少插件资源 $asset" >&2; exit 1; }
 done
 if grep -Eq '^package/(protocol/(v[0-9]|examples)|dist/(experiments/|protocol.js|tools/(index|schema).js)|python/src/dsh_kd1_anime/(models/|views/|(__main__|export|lesson|expressions).py))|/references/scene.md$|/(\.venv|kd1-lessons|kd1-experiments|\.env|\.git|__pycache__|node_modules)(/|$)|\.(mp4|whl|pem|key)$' "$work/contents"; then

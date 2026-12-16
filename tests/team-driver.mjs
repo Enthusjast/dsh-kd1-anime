@@ -59,9 +59,9 @@ async function run(ctx) {
     assert.equal(claimed.owner, started.name)
     const skill = await call(author, 'skill', { name: 'dsh-kd1-anime' })
     const source = 'kd1-lessons/check.py'
-    const code = await readFile(join(skill.resourceBase.path, 'scenes/narrative.py'), 'utf8')
+    const code = await readFile(join(skill.resourceBase.path, 'scenes/velocity_components.py'), 'utf8')
     await call(author, 'write', { file_path: source, content: code })
-    const first = await call(lead, 'kd1_scene', { action: 'inspect', source, sceneClass: 'Narrative' })
+    const first = await call(lead, 'kd1_scene', { action: 'inspect', source, sceneClass: 'VelocityComponents' })
     const target = { experimentId: first.experimentId, revision: first.revision }
     const frame = await call(author, 'kd1_scene', { action: 'frame', ...target, at: 0 })
     const image = await call(author, 'read_image', { file_path: frame.artifacts[0].path })

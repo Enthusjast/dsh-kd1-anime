@@ -190,18 +190,24 @@ def teal(image):
 
 
 @pytest.mark.usefixtures("studio")
-def test_flashback_moves_the_same_edited_event_to_the_opening(monkeypatch):
-    kind = runpy.run_path(str(SKILL / "scenes/narrative.py"))["Narrative"]
-    inspect(kind)
-    before = gold(frame(kind, 0))
-    monkeypatch.setitem(kind.construct.__globals__, "ending", "站上峰顶")
-    inspect(kind)
-    after = gold(frame(kind, 0))
-    for image in (before, after):
-        assert np.where(image[:360])[1].mean() == pytest.approx(1081, abs=15)
-        assert np.where(image[360:])[1].mean() == pytest.approx(469, abs=15)
-    assert (before[:360] != after[:360]).sum() > 100
-    assert (before[360:] != after[360:]).sum() > 100
+def test_swapping_perpendicular_components_changes_direction_but_preserves_speed(monkeypatch):
+    kind = runpy.run_path(str(SKILL / "scenes/velocity_components.py"))["VelocityComponents"]
+    images = []
+    for vx, vy in [(4, 3), (3, 4)]:
+        monkeypatch.setitem(kind.construct.__globals__, "vx", vx)
+        monkeypatch.setitem(kind.construct.__globals__, "vy", vy)
+        inspect(kind)
+        image = gold(frame(kind, 0))
+        # Sample the vector halfway from tail to head, away from its arrowhead and label.
+        x = round(640 + 90 * (-5.6 + vx / 2))
+        y = round(360 - 90 * (-1.8 + vy / 2))
+        assert image[y-4:y+5, x-4:x+5].any()
+        images.append(image)
+    before, after = images
+    assert not after[383:391, 312:320].any()
+    assert (before[:, 640:1000] != after[:, 640:1000]).sum() > 100
+    assert before[:, 1090:].any()
+    assert np.array_equal(before[:, 1090:], after[:, 1090:])
 
 
 @pytest.mark.usefixtures("studio")

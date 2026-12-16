@@ -1,7 +1,7 @@
 {
   "name": "dsh-kd1-anime",
   "version": "0.2.1",
-  "description": "Local ManimGX learning diagrams and animations for TokenWorks 0.3.2 (DeepSeek Harness 0.3.0-rc.2)",
+  "description": "Local ManimGX math and physics diagrams and animations for TokenWorks 0.3.2 (DeepSeek Harness 0.3.0-rc.2)",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -27,8 +27,8 @@
       "inject": ["@deepseek-ai/dsh-client-ui-slots", "@deepseek-ai/dsh-client-locale"]
     },
     "meta": {
-      "title": "KD1 · 学习动画",
-      "description": "在对话中播放、暂停追问和对照 ManimGX 实验。"
+      "title": "KD1 · 数理动画",
+      "description": "用动画讲解数学、物理和数理建模，支持暂停追问和参数对照。"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
